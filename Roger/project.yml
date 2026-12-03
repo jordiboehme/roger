@@ -9,7 +9,7 @@ options:
 packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio.git
-    from: "0.18.3"
+    from: "0.18.5"
     # Only the diarizer: no NeMo text processing and no TTS.
     traits: ["Diarizer"]
   KeyboardShortcuts:
