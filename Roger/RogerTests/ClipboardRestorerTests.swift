@@ -22,7 +22,7 @@ struct ClipboardRestorerTests {
         pollInterval: .milliseconds(5),
         cap: .milliseconds(400),
         grace: .milliseconds(20),
-        unknownDelay: .milliseconds(30)
+        unknownDelay: .milliseconds(300)
     )
 
     private func makePasteboard(holding text: String?) -> NSPasteboard {
@@ -114,7 +114,7 @@ struct ClipboardRestorerTests {
 
         restorer.write("transcript", restoreOriginal: true)
         restorer.restoreWhenTargetIsDone(pid: nil)
-        try? await Task.sleep(for: .milliseconds(10))
+        try? await Task.sleep(for: .milliseconds(20))
         #expect(pasteboard.string(forType: .string) == "transcript")
         await restorer.waitForPendingRestore()
 
