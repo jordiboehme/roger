@@ -4,18 +4,23 @@ import os
 
 private let logger = Logger(subsystem: "com.jordiboehme.roger", category: "TextInsertion")
 
+@MainActor
 final class TextInsertionService {
+    private let clipboard = ClipboardRestorer()
 
     func insertText(_ text: String, restoreClipboard: Bool) throws {
+        let target = NSWorkspace.shared.frontmostApplication
+        let targetName = target?.bundleIdentifier ?? "unknown"
+
         // Try Accessibility API first
         if tryAccessibilityInsertion(text) {
-            logger.info("Text inserted via Accessibility API")
+            logger.notice("Text inserted via Accessibility API into \(targetName, privacy: .public)")
             return
         }
 
         // Fall back to clipboard + Cmd+V
-        logger.info("Accessibility insertion failed, falling back to clipboard paste")
-        try clipboardPaste(text, restoreClipboard: restoreClipboard)
+        logger.notice("Accessibility insertion failed in \(targetName, privacy: .public), pasting via the clipboard")
+        try clipboardPaste(text, restoreClipboard: restoreClipboard, targetPID: target?.processIdentifier)
     }
 
     // MARK: - Accessibility API
@@ -79,15 +84,9 @@ final class TextInsertionService {
 
     // MARK: - Clipboard + Paste Fallback
 
-    private func clipboardPaste(_ text: String, restoreClipboard: Bool) throws {
-        let pasteboard = NSPasteboard.general
-
-        // Save current clipboard
-        let savedString = restoreClipboard ? pasteboard.string(forType: .string) : nil
-
-        // Set our text on the clipboard
-        pasteboard.clearContents()
-        pasteboard.setString(text, forType: .string)
+    private func clipboardPaste(_ text: String, restoreClipboard: Bool, targetPID: pid_t?) throws {
+        // Set our text on the clipboard (remembers the user's clipboard when restoring)
+        clipboard.write(text, restoreOriginal: restoreClipboard)
 
         // Ensure clipboard is committed before pasting
         usleep(100_000) // 100ms
@@ -95,18 +94,10 @@ final class TextInsertionService {
         // Simulate Cmd+V
         simulatePaste()
 
-        // Restore clipboard after delay — if paste didn't work,
-        // the text is still on the clipboard for manual Cmd+V
-        if restoreClipboard, let savedString {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
-                // Only restore if clipboard still contains our text
-                // (user might have copied something else in the meantime)
-                if NSPasteboard.general.string(forType: .string) == text {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(savedString, forType: .string)
-                }
-            }
-        }
+        // Restore once the target app has had the time to read the paste. Under
+        // load that can take seconds; if it never answers, the text stays on
+        // the clipboard for a manual Cmd+V.
+        clipboard.restoreWhenTargetIsDone(pid: targetPID)
     }
 
     private func simulatePaste() {
