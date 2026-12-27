@@ -71,10 +71,12 @@ final class ClipboardRestorer {
         /// Longest wait for a busy app after the read. After that the user's
         /// clipboard comes back anyway.
         var busyCap: Duration
-        /// Extra time after the read: the reader can also be a clipboard manager.
+        /// Extra time after the read. The reader can also be a clipboard manager:
+        /// Flycut reads at once, also with the transient marker. Then only this
+        /// time protects a late paste, so it is long.
         var grace: Duration
 
-        static let standard = Timing(pollInterval: .milliseconds(100), cap: .seconds(30), busyCap: .seconds(300), grace: .seconds(5))
+        static let standard = Timing(pollInterval: .milliseconds(100), cap: .seconds(30), busyCap: .seconds(300), grace: .seconds(10))
     }
 
     enum Outcome: Sendable, Equatable {
