@@ -214,14 +214,14 @@ struct PresetsPane: View {
         coordinator.appState.presets[index] = coordinator.appState.presets[index].resetToOriginal()
     }
 
-    /// Apple Intelligence does not know every language Parakeet does.
+    /// Apple Intelligence does not know every language the speech model does.
     static func languageWarning(preset: DictationPreset, provider: LLMProviderType) -> String? {
-        guard let code = preset.language,
+        guard let code = preset.speechLanguage,
               preset.requiresAI,
               provider == .appleIntelligence,
               !AppleIntelligenceLanguageSupport.supports(languageCode: code)
         else { return nil }
-        return "Apple Intelligence does not support \(WhisperLanguage.displayName(for: code)). The AI steps of this preset will fail. Pick another text model or language."
+        return "Apple Intelligence does not support \(SpeechLanguage.displayName(for: code)). The AI steps of this preset will fail. Pick another text model or language."
     }
 
     private func toggleRotation(_ id: UUID) {
@@ -311,13 +311,13 @@ private struct PresetDetailForm: View {
                         // Switching to another preset ends editing too.
                         .onDisappear(perform: trimName)
                 }
-                Picker(selection: $preset.language) {
-                    Text("Automatic").tag(String?.none)
-                    ForEach(WhisperLanguage.all, id: \.code) { entry in
-                        Text(entry.displayName).tag(Optional(entry.code))
-                    }
+                Picker(selection: Binding(
+                    get: { preset.speechLanguage },
+                    set: { preset.language = $0 }
+                )) {
+                    SpeechLanguageOptions()
                 } label: {
-                    SettingsLabel(title: "Language", note: "Stops misheard short phrases.")
+                    SettingsLabel(title: "Language", note: "Automatic detects it.")
                 }
                 if let warning = PresetsPane.languageWarning(preset: preset, provider: provider) {
                     Label(warning, systemImage: "exclamationmark.triangle.fill")

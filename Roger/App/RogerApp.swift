@@ -273,7 +273,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // so non-meeting states render unchanged.
         if isRecordingMeeting, coordinator.meetingOverlayHidden, let startedAt = meetingStartedAt {
             button.imagePosition = .imageLeading
-            button.title = " " + formatMeetingElapsed(Date().timeIntervalSince(startedAt))
+            button.title = " " + ElapsedTime.format(Date().timeIntervalSince(startedAt))
         } else {
             button.imagePosition = .imageOnly
             button.title = ""
@@ -305,15 +305,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             timer.cancel()
             meetingTickTimer = nil
         }
-    }
-
-    private func formatMeetingElapsed(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds.rounded())
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
-        return String(format: "%d:%02d", m, s)
     }
 
     @objc private func togglePopover(_ sender: AnyObject?) {

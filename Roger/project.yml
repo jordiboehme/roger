@@ -9,7 +9,7 @@ options:
 packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio.git
-    from: "0.18.5"
+    from: "0.18.8"
     # Only the diarizer: no NeMo text processing and no TTS.
     traits: ["Diarizer"]
   KeyboardShortcuts:
@@ -17,7 +17,7 @@ packages:
     from: "3.1.0"
   MCP:
     url: https://github.com/modelcontextprotocol/swift-sdk.git
-    exactVersion: "0.12.1"
+    exactVersion: "1.0.0"
 
 targets:
   Roger:
@@ -41,7 +41,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jordiboehme.roger
-        MARKETING_VERSION: "0.27.3"
+        MARKETING_VERSION: "0.28.0"
         CURRENT_PROJECT_VERSION: 1
         INFOPLIST_FILE: Resources/Info.plist
         CODE_SIGN_ENTITLEMENTS: Resources/Roger.entitlements

@@ -38,7 +38,7 @@ struct FilesPane: View {
                 SettingsToggle(
                     title: "Speaker labels",
                     note: state.fileTranscriptionDiarize
-                        ? "Adds [Speaker 0] and [Speaker 1] labels. The speaker models (about 150 MB) download the first time."
+                        ? "Labels the voices Speaker 1, Speaker 2 and so on. The speaker models (about 150 MB) download the first time."
                         : "Adds a label for each speaker.",
                     isOn: $state.fileTranscriptionDiarize
                 )

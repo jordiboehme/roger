@@ -21,6 +21,11 @@ final class HotkeyManager: @unchecked Sendable {
     private var eventTap: CFMachPort?
     private var runLoopSource: CFRunLoopSource?
     private var isRecording = false
+
+    /// Keeps the key in step with the recording: a start can be refused, and a
+    /// recording can stop by itself.
+    func setRecording(_ recording: Bool) { isRecording = recording }
+
     var activationMode: ActivationMode = .pushToTalk {
         didSet {
             // Reset recording state so the next event is interpreted cleanly

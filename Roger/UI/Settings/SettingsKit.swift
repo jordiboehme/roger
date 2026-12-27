@@ -236,3 +236,13 @@ struct LocalPresetMenu: View {
         preset.requiresAI ? "\(preset.name) (needs AI)" : preset.name
     }
 }
+
+/// The choices of a language picker: automatic, then every language the speech model knows.
+struct SpeechLanguageOptions: View {
+    var body: some View {
+        Text("Automatic").tag(String?.none)
+        ForEach(SpeechLanguage.all, id: \.code) { entry in
+            Text(entry.displayName).tag(Optional(entry.code))
+        }
+    }
+}

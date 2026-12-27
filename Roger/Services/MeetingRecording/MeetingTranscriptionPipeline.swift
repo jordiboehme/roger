@@ -21,7 +21,7 @@ struct MeetingTranscriptionPipeline: Sendable {
     struct Config: Sendable {
         let diarizeMic: Bool
         let diarizeSystem: Bool
-        let languageOverride: String?
+        let language: SpeechLanguage.Choice
         let preset: DictationPreset
         /// Runs the preset's AI steps per paragraph. Only logs with system
         /// audio pass one; meetings pass none and stay fully on-device.
@@ -49,68 +49,34 @@ struct MeetingTranscriptionPipeline: Sendable {
         breaks: [Double] = [],
         progress: (@Sendable (Double) -> Void)? = nil
     ) async throws -> Output {
-        // Mic track — whichever path the result follows, we end up with a
-        // `MeetingTranscriptMerger.MicInput`.
         var micInput: MeetingTranscriptMerger.MicInput = .none
-        var micLanguage: String?
+        var systemSegments: [SpeakerSegment] = []
         var diarizationFailed = false
 
-        if let detailed = try await transcribe(mic, config: config, trackName: "mic") {
-            micLanguage = detailed.result.detectedLanguage
+        let micTrack = try await transcribe(mic, language: config.language, trackName: "mic")
+        if let micTrack {
             progress?(0.25)
-            if config.diarizeMic {
-                do {
-                    let segments = try await diarization.speakerSegments(
-                        samples: detailed.audioSamples,
-                        tokens: detailed.tokenTimings,
-                        progress: { fraction in
-                            progress?(0.25 + min(1, max(0, fraction)) * 0.25)
-                        }
-                    )
-                    micInput = .diarized(segments)
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    diarizationFailed = true
-                    logger.warning("Mic diarization failed: \(error.localizedDescription, privacy: .public) — falling back to flat Me labels")
-                    micInput = .flat(SpeakerAligner.segment(tokens: detailed.tokenTimings))
-                }
+            if config.diarizeMic, let segments = try await speakers(in: micTrack, trackName: "mic", progress: { progress?(0.25 + $0 * 0.25) }) {
+                micInput = .diarized(segments)
             } else {
-                micInput = .flat(SpeakerAligner.segment(tokens: detailed.tokenTimings))
+                diarizationFailed = config.diarizeMic
+                micInput = .flat(SpeakerAligner.segment(tokens: micTrack.tokenTimings))
             }
         }
-
         try Task.checkCancellation()
         progress?(0.5)
 
-        // System track.
-        var systemSpeakerSegments: [SpeakerSegment] = []
-        var systemLanguage: String?
-
-        if let detailed = try await transcribe(system, config: config, trackName: "system") {
-            systemLanguage = detailed.result.detectedLanguage
+        // Other people speak on the system track, so the user's main language is no hint there.
+        let systemTrack = try await transcribe(system, language: .init(pinned: config.language.pinned), trackName: "system")
+        if let systemTrack {
             progress?(0.75)
-            if config.diarizeSystem {
-                do {
-                    systemSpeakerSegments = try await diarization.speakerSegments(
-                        samples: detailed.audioSamples,
-                        tokens: detailed.tokenTimings,
-                        progress: { fraction in
-                            progress?(0.75 + min(1, max(0, fraction)) * 0.25)
-                        }
-                    )
-                } catch is CancellationError {
-                    throw CancellationError()
-                } catch {
-                    diarizationFailed = true
-                    logger.warning("System diarization failed: \(error.localizedDescription, privacy: .public)")
-                    systemSpeakerSegments = Self.fallbackOtherSegments(tokens: detailed.tokenTimings)
-                }
+            if config.diarizeSystem, let segments = try await speakers(in: systemTrack, trackName: "system", progress: { progress?(0.75 + $0 * 0.25) }) {
+                systemSegments = segments
             } else {
-                systemSpeakerSegments = Self.fallbackOtherSegments(tokens: detailed.tokenTimings)
+                diarizationFailed = diarizationFailed || config.diarizeSystem
+                systemSegments = Self.fallbackOtherSegments(tokens: systemTrack.tokenTimings)
             }
         }
-
         try Task.checkCancellation()
 
         // Merge + post-process. Cleanup runs per-paragraph so dedup and
@@ -119,13 +85,12 @@ struct MeetingTranscriptionPipeline: Sendable {
         // meetings pass none and use a preset without AI steps.
         let mergedParagraphs = MeetingTranscriptMerger.merge(
             mic: micInput,
-            systemSpeakerSegments: systemSpeakerSegments,
+            systemSpeakerSegments: systemSegments,
             breaks: breaks
         )
 
-        let resolvedLanguageCode = micLanguage ?? systemLanguage
-        let languageHint: String = resolvedLanguageCode.map { WhisperLanguage.displayName(for: $0) }
-            ?? "the original language"
+        let languageCode = micTrack?.result.detectedLanguage ?? systemTrack?.result.detectedLanguage
+        let languageHint = SpeechLanguage.promptName(for: languageCode)
 
         let postProcessor = PostProcessor()
         var paragraphs: [MeetingTranscriptMerger.Paragraph] = []
@@ -161,7 +126,7 @@ struct MeetingTranscriptionPipeline: Sendable {
         progress?(1.0)
         return Output(
             paragraphs: paragraphs,
-            language: resolvedLanguageCode,
+            language: languageCode,
             diarizationFailed: diarizationFailed
         )
     }
@@ -170,7 +135,7 @@ struct MeetingTranscriptionPipeline: Sendable {
     /// failed (logged) — the run continues with the other track.
     private func transcribe(
         _ source: TrackSource,
-        config: Config,
+        language: SpeechLanguage.Choice,
         trackName: String
     ) async throws -> TranscriptionEngine.DetailedTranscriptionResult? {
         try Task.checkCancellation()
@@ -179,20 +144,35 @@ struct MeetingTranscriptionPipeline: Sendable {
             case .absent:
                 return nil
             case .file(let url):
-                return try await engine.transcribeFileDetailed(
-                    url: url,
-                    languageOverride: config.languageOverride
-                )
+                return try await engine.transcribeFileDetailed(url: url, language: language)
             case .samples(let samples):
-                return try await engine.transcribeSamplesDetailed(
-                    samples,
-                    languageOverride: config.languageOverride
-                )
+                return try await engine.transcribeSamplesDetailed(samples, language: language)
             }
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             logger.warning("\(trackName, privacy: .public) transcription failed: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+    }
+
+    /// Speaker segments of one track. Nil when diarization failed (logged):
+    /// the caller then uses one label for the whole track.
+    private func speakers(
+        in track: TranscriptionEngine.DetailedTranscriptionResult,
+        trackName: String,
+        progress: @escaping @Sendable (Double) -> Void
+    ) async throws -> [SpeakerSegment]? {
+        do {
+            return try await diarization.speakerSegments(
+                samples: track.audioSamples,
+                tokens: track.tokenTimings,
+                progress: { progress(min(1, max(0, $0))) }
+            )
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            logger.warning("\(trackName, privacy: .public) diarization failed: \(error.localizedDescription, privacy: .public)")
             return nil
         }
     }

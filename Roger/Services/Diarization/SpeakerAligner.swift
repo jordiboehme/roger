@@ -1,7 +1,7 @@
 import Foundation
 import FluidAudio
 
-/// Bridges Parakeet ASR token timings and FluidAudio diarization segments into
+/// Bridges ASR token timings and FluidAudio diarization segments into
 /// Roger's speaker-attributed model.
 ///
 /// FluidAudio has no `addSpeakerInfo` convenience (the one SpeakerKit provided),
@@ -26,7 +26,7 @@ enum SpeakerAligner {
     /// natural break nearby.
     ///
     /// Diarization boundaries are only accurate to a few hundred
-    /// milliseconds, and Parakeet's tokens are word pieces with their own
+    /// milliseconds, and a model's tokens can be word pieces with their own
     /// timings. Assigning per token split words between speakers ("author" |
     /// "ization") and handed a trailing "." to the next speaker. Here each
     /// word (with its punctuation) gets the speaker covering its midpoint, and
@@ -202,7 +202,7 @@ enum SpeakerAligner {
 
     private static func endsSentence(_ word: Word) -> Bool {
         let trimmed = word.text.trimmingCharacters(in: .whitespaces)
-        return trimmed.hasSuffix(".") || trimmed.hasSuffix("?") || trimmed.hasSuffix("!")
+        return trimmed.last.map { ".?!。？！".contains($0) } ?? false
     }
 
     private static func appendPiece(_ run: ArraySlice<Word>, speaker: String, to result: inout [SpeakerSegment]) {
@@ -243,15 +243,26 @@ enum SpeakerAligner {
         return best?.id
     }
 
-    /// Detokenizes Parakeet's SentencePiece subword tokens into readable text.
+    /// Detokenizes SentencePiece tokens into readable text.
     private static func text(from tokens: [TokenTiming]) -> String {
         detokenize(tokens.map(\.token).joined())
     }
 
+    /// Joins pieces of a transcript with spaces, but not between Chinese and
+    /// Japanese characters.
+    static func joined(_ texts: [String]) -> String {
+        detokenize(texts.joined(separator: " "))
+    }
+
     private static func detokenize(_ joined: String) -> String {
-        joined
+        let text = joined
             .replacingOccurrences(of: ASRConstants.sentencePieceWordBoundary, with: " ")
             .replacingOccurrences(of: "[ \\t]{2,}", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.contains(where: \.isUnspacedScript) else { return text }
+        let characters = Array(text)
+        return String(characters.indices.filter { i in
+            !(characters[i] == " " && characters[i - 1].isUnspacedScript && characters[i + 1].isUnspacedScript)
+        }.map { characters[$0] })
     }
 }

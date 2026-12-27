@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds Roger (Debug) and renders every settings pane into PNG files:
 # settings-<pane>.png (light), settings-<pane>-dark.png and
-# settings-<pane>-min.png (minimum window size). Roger quits on its own.
+# settings-<pane>-min.png (minimum window size), plus the popover and the
+# onboarding steps, light and dark. Roger quits on its own.
 # The run changes no setting except the one-time duration migration.
 #
 # Usage: scripts/settings-snapshots.sh <folder>
@@ -28,9 +29,9 @@ products=$(xcodebuild -project Roger.xcodeproj -scheme Roger -configuration Debu
 
 "$products/Roger.app/Contents/MacOS/Roger" -RogerSnapshotDir "$out" -RogerSnapshotSettings YES
 
-count=$(find "$out" -name 'settings-*.png' | wc -l | tr -d ' ')
+count=$(find "$out" -name '*.png' | wc -l | tr -d ' ')
 echo "$count images in $out"
-if [ "$count" -ne 33 ]; then
-  echo "error: expected 33 images" >&2
+if [ "$count" -ne 43 ]; then
+  echo "error: expected 43 images" >&2
   exit 1
 fi

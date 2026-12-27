@@ -8,6 +8,7 @@ struct ModelPane: View {
     var body: some View {
         let isSettingUp = coordinator.isSettingUpModel
         let isReady = coordinator.isModelReady
+        @Bindable var state = coordinator.appState
         SettingsForm {
             Section {
                 SettingsRow(title: "Model", note: "Runs on your Mac with the Neural Engine. Your voice never leaves your Mac.") {
@@ -50,6 +51,17 @@ struct ModelPane: View {
                 }
             } header: {
                 Text("Speech model")
+            }
+
+            Section("Language") {
+                Picker(selection: $state.mainLanguage) {
+                    SpeechLanguageOptions()
+                } label: {
+                    SettingsLabel(
+                        title: "Main language",
+                        note: "Helps with recordings under 4 seconds. A language set in the preset comes first."
+                    )
+                }
             }
         }
         .confirmationDialog("Remove the speech model?", isPresented: $confirmRemove, titleVisibility: .visible) {

@@ -50,9 +50,10 @@ final class SegmentedAudioFileWriter: @unchecked Sendable {
     /// Appends a buffer. Safe to call from any queue. Drops the buffer (logs)
     /// if a previous error stopped the writer.
     func append(_ buffer: AVAudioPCMBuffer) {
+        let sendable = SendableAudioBuffer(buffer: buffer)
         queue.async { [weak self] in
             guard let self, !self.stopped, self.lastError == nil else { return }
-            self.writeOrRotate(buffer)
+            self.writeOrRotate(sendable.buffer)
         }
     }
 

@@ -5,14 +5,13 @@ import os
 
 /// Sendable wrapper around `ProcessTap` that exposes captured system audio as
 /// a stream of `AVAudioPCMBuffer` already converted to 16 kHz mono float32 —
-/// the format `WhisperKit` and `SegmentedAudioFileWriter` both consume. The
+/// the format the speech model and `SegmentedAudioFileWriter` both consume. The
 /// IOProc thread does only a single buffer copy + dispatch hop; format
 /// conversion and stream delivery happen on a serial writer queue.
 final class SystemAudioTap: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.jordiboehme.roger", category: "SystemAudioTap")
 
-    /// Sample rate Whisper expects.
-    static let targetSampleRate: Double = 16_000
+    static let targetSampleRate = AudioCaptureService.targetSampleRate
 
     private let tap = ProcessTap()
     private let writerQueue = DispatchQueue(label: "com.jordiboehme.roger.systemtap.writer", qos: .userInteractive)
@@ -131,8 +130,9 @@ final class SystemAudioTap: @unchecked Sendable {
         // path) requires manual ring-buffer plumbing and runs into Swift's
         // `Sendable` constraints around `AudioBufferList`. Acceptable for
         // 4 KB packets at <100 Hz.
+        let sendable = SendableAudioBuffer(buffer: inputBuffer)
         writerQueue.async { [weak self] in
-            self?.convertAndDeliver(inputBuffer)
+            self?.convertAndDeliver(sendable.buffer)
         }
     }
 

@@ -12,7 +12,6 @@ final class AppState {
         case listening
         case transcribing
         case processing
-        case inserting
         case error(String)
     }
 
@@ -27,6 +26,10 @@ final class AppState {
 
     var activationMode: ActivationMode {
         didSet { defaults.set(activationMode.rawValue, forKey: "activationMode") }
+    }
+    /// Language Roger names to the speech model for short dictations, nil for automatic.
+    var mainLanguage: String? {
+        didSet { defaults.set(mainLanguage, forKey: "mainLanguage") }
     }
     var restoreClipboard: Bool {
         didSet { defaults.set(restoreClipboard, forKey: "restoreClipboard") }
@@ -285,19 +288,13 @@ final class AppState {
 
     // MARK: - Computed
 
-    /// Effective transcription language: the preset's pin, or nil to let
-    /// Parakeet v3 auto-detect.
-    func resolvedLanguage(for preset: DictationPreset) -> String? {
-        preset.language
-    }
-
     var isListening: Bool {
         dictationState == .listening
     }
 
     var isBusy: Bool {
         switch dictationState {
-        case .transcribing, .processing, .inserting:
+        case .transcribing, .processing:
             return true
         default:
             return false
@@ -312,8 +309,6 @@ final class AppState {
             return "waveform.circle.fill"
         case .transcribing, .processing:
             return "ellipsis.circle"
-        case .inserting:
-            return "text.cursor"
         case .error:
             return "exclamationmark.triangle"
         }
@@ -329,8 +324,6 @@ final class AppState {
             return "Transcribing…"
         case .processing:
             return "Processing…"
-        case .inserting:
-            return "Inserting…"
         case .error(let message):
             return "Error: \(message)"
         }
@@ -365,6 +358,7 @@ final class AppState {
 
     init() {
         self.activationMode = ActivationMode(rawValue: defaults.string(forKey: "activationMode") ?? "") ?? .pushToTalk
+        self.mainLanguage = SpeechLanguage.supported(defaults.string(forKey: "mainLanguage"))
         self.restoreClipboard = defaults.object(forKey: "restoreClipboard") as? Bool ?? true
         self.minimumRecordingDuration = defaults.object(forKey: "minimumRecordingDuration") as? TimeInterval ?? 1.5
         let storedMaximum = defaults.object(forKey: "maximumRecordingDuration") as? TimeInterval

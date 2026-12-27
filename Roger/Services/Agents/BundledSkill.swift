@@ -27,7 +27,6 @@ struct BundledSkill: Equatable, Sendable {
         guard let url = bundle.url(forResource: "SKILL", withExtension: "md", subdirectory: "skills/\(name)"),
               let data = try? Data(contentsOf: url)
         else { return nil }
-        let version = bundle.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
-        return BundledSkill(content: data, version: version)
+        return BundledSkill(content: data, version: bundle.shortVersion)
     }
 }

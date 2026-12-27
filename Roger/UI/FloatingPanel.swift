@@ -80,6 +80,7 @@ final class FloatingPanel {
 
 private struct FloatingIndicatorContent: View {
     @Environment(AppCoordinator.self) private var coordinator
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var pulseOpacity: Double = 1.0
     /// Brief "Checkpoint N saved" confirmation after a screenshot drop.
     @State private var showCheckpointSaved = false
@@ -140,14 +141,8 @@ private struct FloatingIndicatorContent: View {
         activePreset?.name
     }
 
-    /// The language Whisper is actually decoding with — `appState.resolvedLanguage`
-    /// applies the English-only-model override, so a German-pinned preset
-    /// running on the English-only model correctly shows EN here.
-    /// Nil (multilingual + Automatic) stays badge-free.
-    private var pinnedLanguageCode: String? {
-        guard let preset = activePreset else { return nil }
-        return coordinator.appState.resolvedLanguage(for: preset)
-    }
+    /// The language the preset pins. Automatic (nil) shows no badge.
+    private var pinnedLanguageCode: String? { activePreset?.speechLanguage }
 
     @ViewBuilder
     private var countdown: some View {
@@ -210,6 +205,7 @@ private struct FloatingIndicatorContent: View {
                         .symbolRenderingMode(.hierarchical)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Cancel transcription")
                 .help("Cancel transcription")
             } else if let startedAt = meetingStartedAt {
                 VStack(alignment: .leading, spacing: 1) {
@@ -233,7 +229,9 @@ private struct FloatingIndicatorContent: View {
                                 .foregroundStyle(.secondary)
                         }
                     } else {
-                        MeetingElapsedLabel(startedAt: startedAt)
+                        ElapsedTime(since: startedAt)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -246,6 +244,7 @@ private struct FloatingIndicatorContent: View {
                         .symbolRenderingMode(.hierarchical)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(coordinator.systemMicMute.isMuted ? "Unmute microphone" : "Mute microphone")
                 .help(coordinator.systemMicMute.isMuted ? "Mic muted system-wide. Click to unmute." : "Mute mic system-wide (also mutes the meeting app)")
 
                 Button {
@@ -257,6 +256,7 @@ private struct FloatingIndicatorContent: View {
                         .symbolRenderingMode(.hierarchical)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Hide overlay")
                 .help("Hide overlay (recording continues, time shows in menu bar)")
 
                 Button {
@@ -268,6 +268,7 @@ private struct FloatingIndicatorContent: View {
                         .symbolRenderingMode(.hierarchical)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Stop meeting recording")
                 .help("Stop meeting recording")
             } else {
                 VStack(alignment: .leading, spacing: 1) {
@@ -310,6 +311,7 @@ private struct FloatingIndicatorContent: View {
         .shadow(color: accent.opacity(0.25), radius: 4, y: 0)
         .animation(.easeInOut(duration: 0.25), value: isListening)
         .onAppear {
+            guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 1.0).repeatForever(autoreverses: true)) {
                 pulseOpacity = 0.45
             }
@@ -326,29 +328,6 @@ private struct FloatingIndicatorContent: View {
                 }
             }
         }
-    }
-}
-
-private struct MeetingElapsedLabel: View {
-    let startedAt: Date
-
-    var body: some View {
-        TimelineView(.periodic(from: startedAt, by: 1)) { context in
-            Text(format(context.date.timeIntervalSince(startedAt)))
-                .font(.system(size: 11, weight: .medium, design: .monospaced))
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func format(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds.rounded())
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        if h > 0 {
-            return String(format: "%d:%02d:%02d", h, m, s)
-        }
-        return String(format: "%d:%02d", m, s)
     }
 }
 
@@ -369,7 +348,7 @@ private struct LanguageBadge: View {
             RoundedRectangle(cornerRadius: 3, style: .continuous)
                 .fill(.primary.opacity(0.12))
         }
-        .help(WhisperLanguage.displayName(for: code))
+        .help(SpeechLanguage.displayName(for: code))
     }
 }
 
@@ -407,6 +386,7 @@ private struct SweepBar: View {
     private let trackWidth: CGFloat = 27
     private let trackHeight: CGFloat = 3
     private let highlightWidth: CGFloat = 11
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var offsetX: CGFloat = 0
 
     var body: some View {
@@ -433,6 +413,11 @@ private struct SweepBar: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: trackHeight / 2, style: .continuous))
             .onAppear {
+                // Without motion the highlight rests in the middle.
+                guard !reduceMotion else {
+                    offsetX = (trackWidth - highlightWidth) / 2
+                    return
+                }
                 offsetX = 0
                 // Custom cubic Bezier accelerates quickly toward the middle and
                 // lingers at the edges — the Cylon / KITT scanner feel.

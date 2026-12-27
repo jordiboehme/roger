@@ -61,8 +61,8 @@ struct DictationPreset: Identifiable, Codable, Equatable {
     var trailingCharacter: TrailingCharacter
     var sendReturnAfterInsert: Bool
     var excludedFromRotation: Bool
-    /// ISO-639-1 language code passed to WhisperKit, or nil for auto-detect.
-    /// Ignored when the active model is English-only (see AppState.resolvedLanguage).
+    /// Stored ISO-639-1 code the preset pins, nil for automatic. May name a
+    /// language only an earlier model knew: read `speechLanguage` instead.
     var language: String?
     var output: PresetOutput
     /// Log presets only: also save the recording as `.m4a` next to the entry.
@@ -77,6 +77,10 @@ struct DictationPreset: Identifiable, Codable, Equatable {
     var requiresAI: Bool {
         enableAIFormatting || enableRewrite
     }
+
+    /// The pinned language, or nil when there is none or the speech model
+    /// does not know it.
+    var speechLanguage: String? { SpeechLanguage.supported(language) }
 
     init(
         id: UUID,

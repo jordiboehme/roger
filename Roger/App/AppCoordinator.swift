@@ -16,6 +16,9 @@ final class AppCoordinator {
     let transcriptionEngine = TranscriptionEngine()
     let postProcessor = PostProcessor()
     let textInsertionService = TextInsertionService()
+    private var insertionTask: Task<Void, Never>?
+    /// An insertion problem that came up while the next dictation was running.
+    private var waitingInsertionMessage: String?
     let hotkeyManager = HotkeyManager()
     let floatingPanel = FloatingPanel()
     let audioLevelMeter = AudioLevelMeter()
@@ -47,7 +50,7 @@ final class AppCoordinator {
     private var systemAudioUnavailable = false
     /// Language pin resolved at recording start, applied when the buffer is
     /// transcribed on release.
-    private var activeRecordingLanguageOverride: String?
+    private var activeRecordingLanguage = SpeechLanguage.Choice.automatic
     /// The input UID the running dictation records from (nil: system
     /// default), resolved once at start. The empty-transcript diagnostic logs it.
     private var activeRecordingInputUID: String?
@@ -103,7 +106,6 @@ final class AppCoordinator {
     /// Populated on launch and after every finalisation, surfaced in
     /// MenuBarView so the user can decide whether to finalise.
     private(set) var pendingMeetingSessions: [MeetingSession] = []
-
 
     /// Session-scoped flag: true when the user has dismissed the floating
     /// overlay during an active recording. The status-bar item compensates
@@ -251,7 +253,11 @@ final class AppCoordinator {
                 self?.systemMicMute.reapplyReleasedMute()
                 // Headless runs do not outlive Roger.
                 self?.commandScheduler.stopAll()
+                self?.textInsertionService.finishBeforeQuit()
             }
+        }
+        textInsertionService.onPasteFailed = { [weak self] failure in
+            self?.reportInsertion(Self.message(for: failure))
         }
     }
 
@@ -397,6 +403,9 @@ final class AppCoordinator {
     // MARK: - Dictation
 
     func startDictation(modifier: CapsModifier? = nil) async {
+        // Refused or failed: the hotkey must not believe that a recording runs.
+        defer { hotkeyManager.setRecording(appState.dictationState == .listening) }
+
         if case .error = appState.dictationState {
             appState.dictationState = .idle
         }
@@ -425,13 +434,12 @@ final class AppCoordinator {
         activeRecordingPresetID = resolvedPresetID
         let resolvedPreset = appState.presets.first { $0.id == resolvedPresetID } ?? .polished
         let presetName = resolvedPreset.name
-        let languageOverride = appState.resolvedLanguage(for: resolvedPreset)
 
         do {
             audioLevelMeter.reset()
             appState.dictationState = .listening
             recordingStartTime = Date()
-            activeRecordingLanguageOverride = languageOverride
+            activeRecordingLanguage = .init(pinned: resolvedPreset.speechLanguage, main: appState.mainLanguage)
             floatingPanel.show(coordinator: self)
             cancelLogSavedIndicator()
 
@@ -468,16 +476,15 @@ final class AppCoordinator {
             scheduleMaxDurationStop()
             logger.info("Dictation started (preset: \(presetName))")
         } catch {
-            floatingPanel.hide()
-            audioLevelMeter.reset()
             activeRecordingPresetID = nil
-            activeRecordingLanguageOverride = nil
+            activeRecordingLanguage = .automatic
             activeRecordingInputUID = nil
             _ = audioCaptureService.stopCapture()
-            discardSystemAudioRecorder()
+            discard(systemAudioRecorder)
+            systemAudioRecorder = nil
             systemMicMute.reapplyReleasedMute()
             logger.error("Failed to start capture: \(error)")
-            appState.dictationState = .error("Failed to start recording")
+            endDictation(.error("Failed to start recording"))
         }
     }
 
@@ -499,11 +506,68 @@ final class AppCoordinator {
         maxDurationTask = nil
     }
 
-    /// Stops and drops the system audio recorder without using its samples,
-    /// so the process tap (and its "Roger Tap" aggregate device) never leaks.
-    private func discardSystemAudioRecorder() {
-        guard let recorder = systemAudioRecorder else { return }
-        systemAudioRecorder = nil
+    /// Hides the indicator and leaves the dictation in `state`.
+    private func endDictation(_ state: AppState.DictationState) {
+        floatingPanel.hide()
+        audioLevelMeter.reset()
+        appState.dictationState = state
+        if state == .idle, let message = waitingInsertionMessage {
+            appState.dictationState = .error(message)
+        }
+        waitingInsertionMessage = nil
+    }
+
+    // MARK: - Insertion
+
+    /// Inserts one text after the other. A busy app can take many seconds, and
+    /// the next dictation can be recorded meanwhile.
+    private func enqueueInsertion(_ text: String, sendsReturn: Bool) {
+        let target = TextInsertionService.Target.current
+        let restoreClipboard = appState.restoreClipboard
+        let previous = insertionTask
+        insertionTask = Task { [textInsertionService] in
+            await previous?.value
+            let start = Date()
+            let outcome = await textInsertionService.insertText(text, into: target, restoreClipboard: restoreClipboard)
+            if outcome == .delivered, sendsReturn {
+                // Brief delay so the focused app processes the insertion before Return fires.
+                try? await Task.sleep(for: .milliseconds(100))
+                await textInsertionService.simulateReturn(into: target)
+            }
+            logger.notice("Insertion: \(String(describing: outcome), privacy: .public) after \(Int(Date().timeIntervalSince(start) * 1000), privacy: .public) ms")
+            if let message = Self.message(for: outcome) { self.reportInsertion(message) }
+        }
+    }
+
+    /// Shows an insertion problem now, or when the running dictation is done.
+    private func reportInsertion(_ message: String) {
+        switch appState.dictationState {
+        case .idle, .error: appState.dictationState = .error(message)
+        case .listening, .transcribing, .processing: waitingInsertionMessage = message
+        }
+    }
+
+    private static func message(for outcome: TextInsertionService.Outcome) -> String? {
+        switch outcome {
+        case .delivered: nil
+        case .notInserted: "The text was not inserted. It is on the clipboard: press Cmd+V."
+        case .unconfirmed: "The app did not confirm the text. If it is missing, press Cmd+V."
+        case .partlyTyped: "You switched the app, so only a part was typed. The whole text is on the clipboard."
+        case .clipboardInUse: "The app is still busy with an earlier dictation. Copy this one from the menu bar."
+        }
+    }
+
+    private static func message(for failure: ClipboardRestorer.Failure) -> String {
+        switch failure {
+        case .notRead: "The app did not take the text. It is on the clipboard: press Cmd+V."
+        case .clipboardChanged: "The text was not inserted. Copy it from the menu bar."
+        }
+    }
+
+    /// Stops a system audio recorder without using its samples, so the
+    /// process tap (and its "Roger Tap" aggregate device) never leaks.
+    private func discard(_ recorder: SystemAudioRecorder?) {
+        guard let recorder else { return }
         Task { _ = await recorder.stop() }
     }
 
@@ -511,6 +575,8 @@ final class AppCoordinator {
         guard appState.dictationState == .listening else { return }
 
         cancelMaxDurationTask()
+        // Also after the maximum duration, when nobody pressed the key.
+        hotkeyManager.setRecording(false)
 
         let endedAt = Date()
         let duration = recordingStartTime.map { endedAt.timeIntervalSince($0) } ?? 0
@@ -520,8 +586,8 @@ final class AppCoordinator {
         let capture = audioCaptureService.stopCapture()
         systemMicMute.reapplyReleasedMute()
         let samples = capture.samples
-        let languageOverride = activeRecordingLanguageOverride
-        activeRecordingLanguageOverride = nil
+        let language = activeRecordingLanguage
+        activeRecordingLanguage = .automatic
         let inputUID = activeRecordingInputUID
         activeRecordingInputUID = nil
         // Taken here so every early return below can drop it.
@@ -530,11 +596,9 @@ final class AppCoordinator {
 
         guard duration >= appState.minimumRecordingDuration else {
             logger.info("Recording too short (\(String(format: "%.1f", duration), privacy: .public)s), discarding")
-            floatingPanel.hide()
-            audioLevelMeter.reset()
-            appState.dictationState = .idle
+            endDictation(.idle)
             activeRecordingPresetID = nil
-            if let systemRecorder { Task { _ = await systemRecorder.stop() } }
+            discard(systemRecorder)
             return
         }
 
@@ -543,11 +607,9 @@ final class AppCoordinator {
         // transcribing nothing.
         if capture.health == .halStarved {
             logger.error("Dictation got zero buffers from the HAL — surfacing audio-wedge guidance")
-            floatingPanel.hide()
-            audioLevelMeter.reset()
             activeRecordingPresetID = nil
-            if let systemRecorder { Task { _ = await systemRecorder.stop() } }
-            appState.dictationState = .error(AudioCaptureService.halStarvedAdvice)
+            discard(systemRecorder)
+            endDictation(.error(AudioCaptureService.halStarvedAdvice))
             return
         }
 
@@ -576,7 +638,7 @@ final class AppCoordinator {
                 }
                 await self.runLogWithSystemAudio(mic: mic, micStartedAt: capture.startedAt,
                                                  system: system, systemStartedAt: systemRecorder?.startedAt,
-                                                 presetID: presetID, languageOverride: languageOverride,
+                                                 presetID: presetID, language: language,
                                                  startedAt: startedAt, endedAt: endedAt)
                 return
             }
@@ -585,10 +647,7 @@ final class AppCoordinator {
                 guard let samples, !samples.isEmpty else {
                     return TranscriptionEngine.TranscriptionResult(text: "", detectedLanguage: nil)
                 }
-                return try await self.transcriptionEngine.transcribe(
-                    audioBuffer: samples,
-                    languageOverride: languageOverride
-                )
+                return try await self.transcriptionEngine.transcribe(samples, language: language)
             }
         }
     }
@@ -599,7 +658,7 @@ final class AppCoordinator {
     /// nothing; the log then holds the system track only.
     private func runLogWithSystemAudio(mic rawMic: [Float]?, micStartedAt: Date?,
                                        system rawSystem: [Float], systemStartedAt: Date?,
-                                       presetID: UUID?, languageOverride: String?,
+                                       presetID: UUID?, language: SpeechLanguage.Choice,
                                        startedAt: Date, endedAt: Date) async {
         appState.dictationState = .transcribing
         // The tap starts a moment after the mic. Pad the later track so
@@ -630,7 +689,7 @@ final class AppCoordinator {
                 config: .init(
                     diarizeMic: appState.meetingDiarizeMic,
                     diarizeSystem: appState.meetingDiarizeSystem,
-                    languageOverride: languageOverride,
+                    language: language,
                     preset: llm == nil ? preset.withoutAI : preset,
                     llmService: llm
                 )
@@ -641,9 +700,7 @@ final class AppCoordinator {
                                paragraphs: output.paragraphs, systemSamples: system)
         } catch {
             logger.error("Log with system audio failed: \(error.localizedDescription, privacy: .public)")
-            floatingPanel.hide()
-            audioLevelMeter.reset()
-            appState.dictationState = .error(error.localizedDescription)
+            endDictation(.error(error.localizedDescription))
         }
     }
 
@@ -661,30 +718,27 @@ final class AppCoordinator {
         let pipelineStart = Date()
 
         do {
-            let whisperStart = Date()
+            let asrStart = Date()
             let result = try await transcribe()
-            let whisperMs = Date().timeIntervalSince(whisperStart) * 1000
+            let asrMs = Date().timeIntervalSince(asrStart) * 1000
 
             guard !result.text.isEmpty else {
                 let uid = inputUID ?? "system default"
                 let deviceResolved = inputUID.map { AudioDeviceLookup.deviceID(forUID: $0) != nil } ?? true
                 logger.error("Empty transcription after \(String(format: "%.1f", audioSeconds), privacy: .public)s — input UID \(uid, privacy: .public) (still connected: \(deviceResolved, privacy: .public)). If this persists, check Privacy & Security > Microphone for Roger.")
-                floatingPanel.hide()
-                audioLevelMeter.reset()
-                appState.dictationState = .error("No speech detected. Try speaking louder or closer to the mic.")
+                endDictation(.error("No speech detected. Try speaking louder or closer to the mic."))
                 return
             }
 
             let activePreset = appState.presets.first { $0.id == activeRecordingPresetID } ?? appState.activePreset
             var processedText = result.text
+            var aiFailed = false
+            // From here on nothing can lose the dictation.
+            appState.lastTranscription = result.text
+            appState.lastLogEntryURL = nil
 
             // Determine language for AI prompt context
-            let languageName: String = {
-                if let code = result.detectedLanguage {
-                    return WhisperLanguage.displayName(for: code)
-                }
-                return "the original language"
-            }()
+            let languageName = SpeechLanguage.promptName(for: result.detectedLanguage)
 
             let llmStart = Date()
             if activePreset.requiresAI {
@@ -701,8 +755,7 @@ final class AppCoordinator {
                         // pasting unprocessed dictation into the focused app
                         // would surprise the user.
                         logger.warning("AI guardrail blocked — falling back to non-AI pipeline, skipping insertion")
-                        let fallback = Self.nonAIFallback(from: activePreset)
-                        let safeText = (try? await postProcessor.process(result.text, preset: fallback, language: languageName, llmService: nil)) ?? result.text
+                        let safeText = (try? await postProcessor.process(result.text, preset: activePreset.withoutAI, language: languageName, llmService: nil)) ?? result.text
                         if activePreset.output == .logEntry {
                             // A file surprises nobody: save the non-AI text.
                             await saveLogEntry(safeText, preset: activePreset, startedAt: startedAt, endedAt: endedAt,
@@ -711,15 +764,16 @@ final class AppCoordinator {
                         }
                         appState.lastTranscription = safeText
                         appState.lastLogEntryURL = nil
-                        floatingPanel.hide()
-                        audioLevelMeter.reset()
-                        appState.dictationState = .error("AI declined this dictation. Copy the transcript from the menu bar.")
+                        endDictation(.error("AI declined this dictation. Copy the transcript from the menu bar."))
                         return
+                    } catch {
+                        logger.error("AI step failed, applying non-AI steps only: \(error.localizedDescription, privacy: .public)")
+                        aiFailed = true
+                        processedText = try await postProcessor.process(result.text, preset: activePreset.withoutAI, language: languageName, llmService: nil)
                     }
                 } else {
                     logger.warning("LLM provider not available, applying non-AI steps only")
-                    let fallbackPreset = Self.nonAIFallback(from: activePreset)
-                    processedText = try await postProcessor.process(result.text, preset: fallbackPreset, language: languageName, llmService: nil)
+                    processedText = try await postProcessor.process(result.text, preset: activePreset.withoutAI, language: languageName, llmService: nil)
                 }
             } else {
                 processedText = try await postProcessor.process(result.text, preset: activePreset, language: languageName, llmService: nil)
@@ -732,35 +786,23 @@ final class AppCoordinator {
                 return
             }
 
-            appState.dictationState = .inserting
-            appState.lastTranscription = processedText
-            appState.lastLogEntryURL = nil
-
-            let textToInsert = processedText + activePreset.trailingCharacter.character
-            let insertStart = Date()
-            try textInsertionService.insertText(
-                textToInsert,
-                restoreClipboard: appState.restoreClipboard
-            )
-
-            if activePreset.sendReturnAfterInsert {
-                // Brief delay so the focused app processes the insertion before Return fires.
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                textInsertionService.simulateReturn()
+            // Only filler words: inserting nothing would delete the user's selection.
+            guard !processedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                endDictation(.error("No speech detected. Try speaking louder or closer to the mic."))
+                return
             }
-            let insertMs = Date().timeIntervalSince(insertStart) * 1000
+            appState.lastTranscription = processedText
+            // Without the AI step the text is maybe not ready to send.
+            enqueueInsertion(processedText + activePreset.trailingCharacter.character,
+                             sendsReturn: activePreset.sendReturnAfterInsert && !aiFailed)
             let totalMs = Date().timeIntervalSince(pipelineStart) * 1000
 
-            logger.notice("Dictation timings: audio=\(String(format: "%.1fs", audioSeconds), privacy: .public) whisper=\(String(format: "%.0fms", whisperMs), privacy: .public) llm=\(String(format: "%.0fms", llmMs), privacy: .public) insert=\(String(format: "%.0fms", insertMs), privacy: .public) total=\(String(format: "%.0fms", totalMs), privacy: .public)")
+            logger.notice("Dictation timings: audio=\(String(format: "%.1fs", audioSeconds), privacy: .public) asr=\(String(format: "%.0fms", asrMs), privacy: .public) llm=\(String(format: "%.0fms", llmMs), privacy: .public) total=\(String(format: "%.0fms", totalMs), privacy: .public)")
             logger.info("Dictation complete: \(processedText.prefix(50))…")
-            floatingPanel.hide()
-            audioLevelMeter.reset()
-            appState.dictationState = .idle
+            endDictation(aiFailed ? .error("The AI step failed. Roger inserted the text without it.") : .idle)
         } catch {
             logger.error("Dictation failed: \(error)")
-            floatingPanel.hide()
-            audioLevelMeter.reset()
-            appState.dictationState = .error(error.localizedDescription)
+            endDictation(.error(error.localizedDescription))
         }
     }
 
@@ -798,9 +840,7 @@ final class AppCoordinator {
         case .empty:
             logger.info("Log entry skipped: empty text after processing")
             appState.lastLogEntryURL = nil
-            floatingPanel.hide()
-            audioLevelMeter.reset()
-            appState.dictationState = .error("No speech detected - try speaking louder or closer to the mic")
+            endDictation(.error("No speech detected - try speaking louder or closer to the mic"))
             return
         case .saved(let url):
             appState.lastTranscription = text
@@ -811,20 +851,15 @@ final class AppCoordinator {
             logger.error("Log entry write failed: \(message, privacy: .public)")
             appState.lastTranscription = text
             appState.lastLogEntryURL = nil
-            floatingPanel.hide()
-            audioLevelMeter.reset()
             // The text must not be lost: it goes to the clipboard.
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
-            appState.dictationState = .error("\(message) The text is on the clipboard.")
+            textInsertionService.copyToClipboard(text)
+            endDictation(.error("\(message) The text is on the clipboard."))
             return
         case .failed(let message):
             logger.error("Log entry write failed: \(message, privacy: .public)")
             appState.lastTranscription = text
             appState.lastLogEntryURL = nil
-            floatingPanel.hide()
-            audioLevelMeter.reset()
-            appState.dictationState = .error("Could not save the log entry. Copy the text from the menu bar.")
+            endDictation(.error("Could not save the log entry. Copy the text from the menu bar."))
             return
         }
 
@@ -847,12 +882,6 @@ final class AppCoordinator {
                 self.floatingPanel.hide()
             }
         }
-    }
-
-    /// Returns a copy of `preset` with every AI step disabled — used when the
-    /// configured LLM provider is unavailable or refuses to process the text.
-    private static func nonAIFallback(from preset: DictationPreset) -> DictationPreset {
-        preset.withoutAI
     }
 
     // MARK: - Model Setup
@@ -972,10 +1001,7 @@ final class AppCoordinator {
             logger.info("Dropped file while another file transcription is in flight — ignored: \(url.lastPathComponent, privacy: .public)")
             return
         }
-        guard appState.dictationState == .idle || {
-            if case .error = appState.dictationState { return true }
-            return false
-        }() else {
+        guard appState.dictationState == .idle || appState.dictationState.isErrorState else {
             logger.info("Dropped file while dictation is busy — ignored: \(url.lastPathComponent, privacy: .public)")
             return
         }
@@ -990,7 +1016,7 @@ final class AppCoordinator {
         }
 
         // Clear any prior error so the user sees the transcription overlay.
-        if case .error = appState.dictationState {
+        if appState.dictationState.isErrorState {
             appState.dictationState = .idle
         }
 
@@ -1024,10 +1050,8 @@ final class AppCoordinator {
             try Task.checkCancellation()
 
             // File transcripts never run through the LLM — `fileTranscriptionPreset`
-            // is guaranteed to have no AI steps enabled (see AppState). Read it
-            // up-front so the per-preset language override can flow into Whisper.
+            // is guaranteed to have no AI steps enabled (see AppState).
             let preset = appState.fileTranscriptionPreset
-            let languageOverride = appState.resolvedLanguage(for: preset)
 
             let recording = await MediaAudioExtractor.recordingInfo(for: job.sourceURL)
             try Task.checkCancellation()
@@ -1037,19 +1061,22 @@ final class AppCoordinator {
             // its own so filler removal never touches the speaker headers.
             var paragraphs: [MeetingTranscriptMerger.Paragraph] = []
             var plainText = ""
-            var detectedLanguage: String?
             var diarized = false
             var diarizationFailed = false
 
-            if appState.fileTranscriptionDiarize {
-                let detailed = try await transcriptionEngine.transcribeFileDetailed(
-                    url: prepared.url,
-                    languageOverride: languageOverride
+            let detailed = try await transcriptionEngine.transcribeFileDetailed(
+                url: prepared.url,
+                language: .init(pinned: preset.speechLanguage, main: appState.mainLanguage)
+            )
+            try Task.checkCancellation()
+            let detectedLanguage = detailed.result.detectedLanguage
+            let clean = { [postProcessor] (text: String) in
+                try await postProcessor.process(
+                    text, preset: preset, language: SpeechLanguage.promptName(for: detectedLanguage), llmService: nil
                 )
-                try Task.checkCancellation()
-                detectedLanguage = detailed.result.detectedLanguage
-                let languageName = Self.languageName(for: detectedLanguage)
+            }
 
+            if appState.fileTranscriptionDiarize {
                 // Diarization is best-effort: if model download or inference fails,
                 // fall back to the plain transcription rather than surfacing an error.
                 fileTranscriptionDiarizing = true
@@ -1070,12 +1097,7 @@ final class AppCoordinator {
                     // Number speakers by first appearance, not by cluster id.
                     var speakerNumbers: [String: Int] = [:]
                     for segment in Self.mergeSpeakerRuns(aligned) {
-                        let text = try await postProcessor.process(
-                            segment.text,
-                            preset: preset,
-                            language: languageName,
-                            llmService: nil
-                        )
+                        let text = try await clean(segment.text)
                         guard !text.isEmpty else { continue }
                         if speakerNumbers[segment.speakerId] == nil {
                             speakerNumbers[segment.speakerId] = speakerNumbers.count + 1
@@ -1092,28 +1114,8 @@ final class AppCoordinator {
                     diarizationFailed = true
                     logger.warning("Diarization failed, using plain transcript: \(error.localizedDescription, privacy: .public)")
                 }
-                if !diarized {
-                    plainText = try await postProcessor.process(
-                        detailed.result.text,
-                        preset: preset,
-                        language: languageName,
-                        llmService: nil
-                    )
-                }
-            } else {
-                let r = try await transcriptionEngine.transcribeFile(
-                    url: prepared.url,
-                    languageOverride: languageOverride
-                )
-                try Task.checkCancellation()
-                detectedLanguage = r.detectedLanguage
-                plainText = try await postProcessor.process(
-                    r.text,
-                    preset: preset,
-                    language: Self.languageName(for: detectedLanguage),
-                    llmService: nil
-                )
             }
+            if !diarized { plainText = try await clean(detailed.result.text) }
 
             try Task.checkCancellation()
 
@@ -1170,18 +1172,13 @@ final class AppCoordinator {
                     speakerId: last.speakerId,
                     startTime: last.startTime,
                     endTime: segment.endTime,
-                    text: last.text + " " + segment.text
+                    text: SpeakerAligner.joined([last.text, segment.text])
                 )
             } else {
                 merged.append(segment)
             }
         }
         return merged
-    }
-
-    private static func languageName(for code: String?) -> String {
-        guard let code else { return "the original language" }
-        return WhisperLanguage.displayName(for: code)
     }
 
     private func finishFileTranscription(error: String?) async {

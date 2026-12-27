@@ -48,7 +48,7 @@ struct LogEntrySaver: Sendable {
             startedAt: startedAt,
             endedAt: endedAt,
             presetName: preset.name,
-            language: detectedLanguage ?? preset.language,
+            language: detectedLanguage ?? preset.speechLanguage,
             paragraphs: paragraphs
         )
         let kept: [Float]? = {

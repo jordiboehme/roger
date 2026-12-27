@@ -27,7 +27,9 @@ struct MenuBarView: View {
             }
 
             if !coordinator.hotkeyActive && coordinator.appState.dictationState == .idle {
-                alertBanner("Hotkey not active. Grant Accessibility in Settings.", isRetryable: false, onRetry: {}, onDismiss: nil)
+                alertBanner("The dictation key is not active. Roger needs Accessibility access.", actionTitle: "Fix", isRetryable: true, onRetry: {
+                    coordinator.openSettings(.permissions)
+                }, onDismiss: nil)
             }
 
             if coordinator.isSettingUpModel {
@@ -55,6 +57,7 @@ struct MenuBarView: View {
                 LastDictationCard(
                     text: text,
                     logURL: coordinator.appState.lastLogEntryURL,
+                    onCopy: { coordinator.textInsertionService.copyToClipboard($0) },
                     onShowInLibrary: { coordinator.openLibrary(selecting: $0) }
                 )
                     .padding(.horizontal, 10)
@@ -68,7 +71,7 @@ struct MenuBarView: View {
             if AgentsHint.shouldShow(
                 outdated: coordinator.agentSkillOutdated,
                 dismissedVersion: coordinator.appState.agentSkillHintDismissedVersion,
-                appVersion: AgentsHint.appVersion
+                appVersion: Bundle.main.shortVersion
             ) {
                 agentSkillHint
             }
@@ -86,59 +89,15 @@ struct MenuBarView: View {
             Divider().padding(.horizontal, 10)
 
             VStack(spacing: 0) {
-                Button {
+                PopoverRow(title: "Open Library", systemImage: "books.vertical") {
                     coordinator.openLibrary()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "books.vertical")
-                            .frame(width: 16)
-                            .foregroundStyle(.secondary)
-                        Text("Open Library")
-                            .font(.system(size: 13))
-                        Spacer()
-                    }
-                    .contentShape(Rectangle())
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 5)
                 }
-                .buttonStyle(.plain)
-
-                Button {
+                PopoverRow(title: "Settings…", systemImage: "gear") {
                     coordinator.openSettings()
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "gear")
-                            .frame(width: 16)
-                            .foregroundStyle(.secondary)
-                        Text("Settings…")
-                            .font(.system(size: 13))
-                        Spacer()
-                    }
-                    .contentShape(Rectangle())
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 5)
                 }
-                .buttonStyle(.plain)
-
-                Button {
+                PopoverRow(title: "Quit Roger", systemImage: "power", detail: "over & out") {
                     NSApp.terminate(nil)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "power")
-                            .frame(width: 16)
-                            .foregroundStyle(.secondary)
-                        Text("Quit Roger")
-                            .font(.system(size: 13))
-                        Spacer()
-                        Text("over & out")
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
-                    .contentShape(Rectangle())
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 5)
                 }
-                .buttonStyle(.plain)
             }
             .padding(.vertical, 4)
         }
@@ -169,18 +128,42 @@ struct MenuBarView: View {
             .buttonStyle(.plain)
             Spacer()
             Button {
-                coordinator.appState.agentSkillHintDismissedVersion = AgentsHint.appVersion
+                coordinator.appState.agentSkillHintDismissedVersion = Bundle.main.shortVersion
             } label: {
                 Image(systemName: "xmark").font(.caption2)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Hide")
             .help("Hide until the next Roger version")
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
     }
 
+    private var canStartMeeting: Bool {
+        switch coordinator.meetingRecorder.state {
+        case .idle, .error: true
+        case .starting, .recording, .finalising: false
+        }
+    }
+
+    @ViewBuilder
     private var meetingRecordingRow: some View {
+        if canStartMeeting {
+            Button {
+                Task { await coordinator.startMeetingRecording() }
+            } label: {
+                meetingRowLabel
+            }
+            .buttonStyle(PopoverRowStyle())
+        } else {
+            meetingRowLabel
+                .padding(.horizontal, 16)
+                .padding(.vertical, 5)
+        }
+    }
+
+    private var meetingRowLabel: some View {
         HStack(spacing: 8) {
             Image(systemName: meetingIcon)
                 .frame(width: 16)
@@ -188,12 +171,11 @@ struct MenuBarView: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(meetingRowTitle)
-                    .font(.system(size: 13))
                     .foregroundStyle(.primary)
                 if let detail = meetingRowDetail {
                     Text(detail)
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             Spacer()
@@ -209,6 +191,7 @@ struct MenuBarView: View {
                         .foregroundStyle(coordinator.systemMicMute.isMuted ? Color.orange : Color.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(coordinator.systemMicMute.isMuted ? "Unmute microphone" : "Mute microphone")
                 .help(coordinator.systemMicMute.isMuted ? "Mic muted system-wide. Click to unmute." : "Mute mic system-wide (also mutes the meeting app)")
 
                 Button {
@@ -222,6 +205,7 @@ struct MenuBarView: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(coordinator.meetingOverlayHidden ? "Show overlay" : "Hide overlay")
                 .help(coordinator.meetingOverlayHidden ? "Show overlay" : "Hide overlay (recording continues)")
 
                 Button {
@@ -229,7 +213,8 @@ struct MenuBarView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Image(systemName: "stop.fill").font(.caption2)
-                        MeetingMenuElapsed(startedAt: startedAt)
+                        ElapsedTime(since: startedAt)
+                            .font(.caption.weight(.semibold))
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
@@ -237,14 +222,9 @@ struct MenuBarView: View {
                     .foregroundStyle(.red)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Stop meeting recording")
+                .help("Stop meeting recording")
             }
-        }
-        .contentShape(Rectangle())
-        .padding(.horizontal, 16)
-        .padding(.vertical, 5)
-        .onTapGesture {
-            guard !isMeetingRecording else { return }
-            Task { await coordinator.startMeetingRecording() }
         }
     }
 
@@ -284,11 +264,11 @@ struct MenuBarView: View {
     private var meetingRowDetail: String? {
         switch coordinator.meetingRecorder.state {
         case .finalising(let progress):
-            return "Encoding & transcribing (\(Int(progress * 100))%)"
+            return "Transcribing (\(Int(progress * 100))%)"
         case .recording:
             return nil
         default:
-            return "Mic + system audio → diarised markdown"
+            return "Microphone and system audio"
         }
     }
 
@@ -318,9 +298,12 @@ struct MenuBarView: View {
             } label: {
                 Image(systemName: "xmark")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(.secondary)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+            .help("Dismiss")
         }
         .padding(8)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -346,18 +329,29 @@ struct MenuBarView: View {
             }
 
             VStack(alignment: .leading, spacing: 1) {
-                Text(coordinator.appState.statusText)
-                    .font(.system(size: 13, weight: .semibold))
+                Text(statusTitle)
+                    .font(.body.weight(.semibold))
                 Text(statusSubtitle)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Spacer()
         }
     }
 
+    /// Roger is only ready when it can transcribe.
+    private var isWaitingForModel: Bool {
+        coordinator.appState.dictationState == .idle && !coordinator.transcriptionEngine.isReady
+    }
+
+    private var statusTitle: String {
+        guard isWaitingForModel else { return coordinator.appState.statusText }
+        return coordinator.isSettingUpModel ? "Getting ready" : "Not ready"
+    }
+
     private var statusSubtitle: String {
-        coordinator.transcriptionEngine.isReady ? "\(TranscriptionEngine.modelName) · Model loaded" : "Model not loaded"
+        if coordinator.transcriptionEngine.isReady { return TranscriptionEngine.modelName }
+        return coordinator.isSettingUpModel ? "Loading the speech model" : "Speech model not loaded"
     }
 
     // MARK: - Shortcuts cheat sheet
@@ -366,22 +360,21 @@ struct MenuBarView: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("Shortcuts")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
-                    .textCase(.uppercase)
-                    .tracking(0.6)
                 Spacer()
                 Button {
                     coordinator.openSettings(.presets)
                 } label: {
                     Image(systemName: "square.and.pencil")
-                        .font(.system(size: 12, weight: .medium))
+                        .font(.callout.weight(.medium))
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 2)
                         .padding(.horizontal, 4)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Edit presets")
                 .help("Edit presets")
             }
             .padding(.horizontal, 16)
@@ -428,9 +421,8 @@ struct MenuBarView: View {
                 .foregroundStyle(.orange)
                 .font(.caption)
             Text(message)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
             Spacer()
             if isRetryable {
                 Button(actionTitle) { onRetry() }
@@ -441,9 +433,12 @@ struct MenuBarView: View {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(.secondary)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+                .help("Dismiss")
             }
         }
         .padding(8)
@@ -459,34 +454,58 @@ struct MenuBarView: View {
     // MARK: - Helpers
 
     private var statusColor: Color {
-        switch coordinator.appState.dictationState {
+        if isWaitingForModel { return .orange }
+        return switch coordinator.appState.dictationState {
         case .idle: .green
         case .listening: .red
-        case .transcribing, .processing, .inserting: .orange
+        case .transcribing, .processing: .orange
         case .error: .red
         }
     }
 }
 
-// MARK: - Meeting elapsed time
+// MARK: - Rows
 
-private struct MeetingMenuElapsed: View {
-    let startedAt: Date
+/// A menu-like row: highlighted under the pointer, the whole width clicks.
+private struct PopoverRow: View {
+    let title: String
+    let systemImage: String
+    var detail: String?
+    let action: () -> Void
 
     var body: some View {
-        TimelineView(.periodic(from: startedAt, by: 1)) { context in
-            Text(format(context.date.timeIntervalSince(startedAt)))
-                .font(.system(size: 11, weight: .semibold, design: .monospaced))
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: systemImage)
+                    .frame(width: 16)
+                    .foregroundStyle(.secondary)
+                Text(title)
+                Spacer()
+                if let detail {
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
+        .buttonStyle(PopoverRowStyle())
     }
+}
 
-    private func format(_ seconds: TimeInterval) -> String {
-        let total = Int(seconds.rounded())
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        let s = total % 60
-        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
-        return String(format: "%d:%02d", m, s)
+private struct PopoverRowStyle: ButtonStyle {
+    @State private var isHovering = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(
+                .primary.opacity(configuration.isPressed ? 0.14 : isHovering ? 0.08 : 0),
+                in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+            )
+            .contentShape(Rectangle())
+            .padding(.horizontal, 6)
+            .onHover { isHovering = $0 }
     }
 }
 
@@ -495,6 +514,7 @@ private struct MeetingMenuElapsed: View {
 private struct LastDictationCard: View {
     let text: String
     let logURL: URL?
+    let onCopy: (String) -> Void
     let onShowInLibrary: (URL) -> Void
     @State private var isHovering = false
     @State private var justCopied = false
@@ -518,11 +538,12 @@ private struct LastDictationCard: View {
     private var card: some View {
         Button(action: copy) {
             Text(text)
-                .font(.system(size: 12))
+                .font(.callout)
                 .foregroundStyle(.primary)
                 .lineLimit(3)
                 .truncationMode(.tail)
                 .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
@@ -557,6 +578,7 @@ private struct LastDictationCard: View {
         .onHover { isHovering = $0 }
         .animation(.easeInOut(duration: 0.15), value: isHovering)
         .animation(.easeInOut(duration: 0.2), value: justCopied)
+        .accessibilityHint("Copies the text")
         .help("Click to copy")
     }
 
@@ -573,8 +595,7 @@ private struct LastDictationCard: View {
     }
 
     private func copy() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
+        onCopy(text)
         justCopied = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             justCopied = false
@@ -591,9 +612,11 @@ private struct PresetCheatSheetRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            // One width for every badge, so the names line up.
             KeyComboBadge(modifier: modifier)
+                .frame(width: 66, alignment: .leading)
             Text(preset.displayName)
-                .font(.system(size: 13, weight: isPrimary ? .semibold : .regular))
+                .fontWeight(isPrimary ? .semibold : .regular)
                 .foregroundStyle(.primary)
             Spacer()
         }

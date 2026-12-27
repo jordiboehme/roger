@@ -72,10 +72,10 @@ struct RogerMCP {
             capabilities: .init(tools: .init(listChanged: false))
         )
 
-        await server.withMethodHandler(ListTools.self) { _ in
+        await server.setHandler(for: ListTools.self) { _, _ in
             .init(tools: ToolCatalog.tools)
         }
-        await server.withMethodHandler(CallTool.self) { params in
+        await server.setHandler(for: CallTool.self) { params, _ in
             await inFlight.begin()
             let name = params.name
             let arguments = ValueBridge.arguments(params.arguments)
@@ -83,7 +83,7 @@ struct RogerMCP {
             let output = await Task.detached { tools.call(name, arguments: arguments) }.value
             await inFlight.end()
             diagnostics.note("\(name): \(output.isError ? "error" : "ok")")
-            return .init(content: [.text(text: output.text, annotations: nil, _meta: nil)], isError: output.isError)
+            return .init(content: [.text(output.text)], isError: output.isError)
         }
 
         do {
@@ -94,7 +94,11 @@ struct RogerMCP {
             exit(1)
         }
         // Returns when stdin closes.
-        await server.waitUntilCompleted()
+        do {
+            try await server.waitUntilFinished()
+        } catch {
+            diagnostics.note("connection lost: \(error.localizedDescription)")
+        }
         await inFlight.waitUntilIdle(timeout: .seconds(2))
         // Let the last response leave the transport.
         try? await Task.sleep(for: .milliseconds(200))

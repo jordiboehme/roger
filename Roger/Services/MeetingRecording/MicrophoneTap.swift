@@ -12,7 +12,7 @@ import os
 final class MicrophoneTap: @unchecked Sendable {
     private static let logger = Logger(subsystem: "com.jordiboehme.roger", category: "MicrophoneTap")
 
-    static let targetSampleRate: Double = 16_000
+    static let targetSampleRate = AudioCaptureService.targetSampleRate
 
     private let engine = AVAudioEngine()
     private let writerQueue = DispatchQueue(label: "com.jordiboehme.roger.mictap.writer", qos: .userInteractive)
@@ -55,8 +55,10 @@ final class MicrophoneTap: @unchecked Sendable {
         }
 
         inputNode.installTap(onBus: 0, bufferSize: 4_096, format: nativeFormat) { [weak self] buffer, _ in
-            self?.writerQueue.async {
-                self?.deliver(buffer, targetFormat: targetFormat)
+            guard let self else { return }
+            let sendable = SendableAudioBuffer(buffer: buffer)
+            self.writerQueue.async { [weak self] in
+                self?.deliver(sendable.buffer, targetFormat: targetFormat)
             }
         }
 

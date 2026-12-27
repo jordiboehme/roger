@@ -18,15 +18,12 @@ struct PostProcessor: Sendable {
             logger.debug("After dedup: \(result)")
         }
 
-        // Catch the classic Whisper silence hallucinations ("Thank you.",
-        // "Thanks for watching.", the Amara.org subtitles tagline). VAD
-        // chunking + Whisper's own noSpeechThreshold suppress most of these
-        // upstream — this is the belt-and-suspenders pass for the rare leaf
-        // (e.g. a cough that VAD treats as speech and Whisper labels with
-        // the silence-prior text). Paragraph-level only: a real "thank you"
+        // Speech models can make up a phrase for a cough or a noise ("Thank
+        // you.", "Thanks for watching."). Silent audio never reaches the model,
+        // this catches the rest. Paragraph-level only: a real "thank you"
         // inside a longer sentence is preserved.
         if isAllKnownHallucinations(result) {
-            logger.info("Dropped Whisper hallucination paragraph: \(result, privacy: .public)")
+            logger.info("Dropped made-up paragraph: \(result, privacy: .public)")
             return ""
         }
 
@@ -126,9 +123,9 @@ struct PostProcessor: Sendable {
         return result
     }
 
-    // MARK: - Known Whisper Hallucinations
+    // MARK: - Known Hallucinations
 
-    /// Curated list of phrases Whisper emits when handed silence or
+    /// Phrases speech models emit when handed silence or
     /// near-silence (training-data bias from YouTube outros, Amara.org
     /// volunteer subtitle tags, etc.). Matched case-insensitively against
     /// trimmed sentence pieces — see `isAllKnownHallucinations`. Kept small

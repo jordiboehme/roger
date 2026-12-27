@@ -3,10 +3,6 @@ import Foundation
 import Observation
 
 enum AgentsHint {
-    static var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
-    }
-
     /// One quiet line in the popover while a skill is outdated, until the
     /// user closes it for this app version.
     static func shouldShow(outdated: Bool, dismissedVersion: String?, appVersion: String) -> Bool {
@@ -294,7 +290,7 @@ final class AgentsController {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 return try DesktopExtensionBuilder.iconPNG(for: bundle).map {
                     try DesktopExtensionBuilder.buildExtension(
-                        executable: executable, version: AgentsHint.appVersion, iconPNG: $0, in: folder, archiver: DittoArchiver()
+                        executable: executable, version: Bundle.main.shortVersion, iconPNG: $0, in: folder, archiver: DittoArchiver()
                     )
                 }
             }.value
