@@ -8,8 +8,8 @@ import os
 private let logger = Logger(subsystem: "com.jordiboehme.roger", category: "MeetingRecording")
 
 /// Orchestrates a meeting-recording session: mic + system tap → CAF chunks
-/// per track → finalisation pipeline (encode each track to M4A, run Whisper
-/// per track, diarize the system track, merge → markdown). All UI-observable
+/// per track → finalisation pipeline (encode each track to M4A, transcribe
+/// each track, diarize the system track, merge → markdown). All UI-observable
 /// state is reachable via `@Observable`.
 @MainActor
 @Observable
@@ -418,7 +418,7 @@ final class MeetingRecordingService {
     /// to settle. Must run before finalisation or teardown: a straggler would
     /// race the CAF chunk deletion and could overwrite authoritative segment
     /// files. Worst case this waits for the current pipeline stage to notice
-    /// the cancellation — Parakeet on the ANE is much faster than real time.
+    /// the cancellation — the speech model on the ANE is much faster than real time.
     private func drainCheckpointJobs() async {
         guard !checkpointTasks.isEmpty else { return }
         for task in checkpointTasks { task.cancel() }
@@ -713,30 +713,23 @@ final class MeetingRecordingService {
     /// checkpoint job and the finalisation each run with the settings that
     /// were current when they were queued.
     ///
-    /// `meetingTranscriptionPreset` is guaranteed to have no AI steps;
-    /// `resolvedLanguage` enforces the model-vs-preset precedence (the
-    /// English-only model always wins, matching the existing behaviour in
-    /// PresetsPane's language warning).
+    /// `meetingTranscriptionPreset` is guaranteed to have no AI steps.
     private func currentPipelineConfig() -> MeetingTranscriptionPipeline.Config {
         let preset = appState.meetingTranscriptionPreset
         return MeetingTranscriptionPipeline.Config(
             diarizeMic: appState.meetingDiarizeMic,
             diarizeSystem: appState.meetingDiarizeSystem,
-            languageOverride: appState.resolvedLanguage(for: preset),
+            language: .init(pinned: preset.speechLanguage, main: appState.mainLanguage),
             preset: preset
         )
     }
 
     private func computeDurationSeconds(startedAt: Date, micArchive: URL?, systemArchive: URL?) -> Int {
         let candidates: [URL] = [micArchive, systemArchive].compactMap { $0 }
-        var maxDuration: Double = 0
-        for url in candidates {
-            let asset = AVURLAsset(url: url)
-            let duration = CMTimeGetSeconds(asset.duration)
-            if duration.isFinite && duration > maxDuration {
-                maxDuration = duration
-            }
-        }
+        let maxDuration = candidates.compactMap { url -> Double? in
+            guard let file = try? AVAudioFile(forReading: url) else { return nil }
+            return Double(file.length) / file.fileFormat.sampleRate
+        }.max() ?? 0
         if maxDuration > 0 { return Int(maxDuration.rounded()) }
         return Int(Date().timeIntervalSince(startedAt).rounded())
     }

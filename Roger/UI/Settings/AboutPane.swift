@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Settings > About: icon, version, links and credits. Centered, not a form.
 struct AboutPane: View {
-    private let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+    private let version = Bundle.main.shortVersion
     private let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1"
 
     var body: some View {
@@ -44,7 +44,7 @@ struct AboutPane: View {
             Spacer()
 
             VStack(spacing: 10) {
-                Text("Powered by [FluidAudio](https://github.com/FluidInference/FluidAudio), [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) & [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)")
+                Text("Powered by [FluidAudio](https://github.com/FluidInference/FluidAudio), [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano)")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
                     .tint(.accentColor)

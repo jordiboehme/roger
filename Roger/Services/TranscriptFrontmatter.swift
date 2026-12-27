@@ -93,14 +93,13 @@ struct TranscriptFrontmatter {
     // MARK: - Shared values
 
     /// Hugging Face repo of the speech model, FluidAudio's stable name for it.
-    /// Keep in step with `TranscriptionEngine.modelVersion`.
-    static let speechModel = Repo.parakeetUltra.rawValue
+    static let speechModel = TranscriptionEngine.repo.remotePath
 
     /// Hugging Face repo of the speaker diarization models.
     static let diarizationModel = Repo.diarizer.rawValue
 
     static var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0"
+        Bundle.main.shortVersion
     }
 
     /// RFC 3339 with the local UTC offset and whole seconds.

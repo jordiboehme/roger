@@ -135,7 +135,8 @@ struct RogerMCPEndToEndTests {
         }
 
         let call = try #require(server.response(id: 3)?["result"] as? [String: Any])
-        #expect(call["isError"] as? Bool == false)
+        // The SDK leaves a false isError out.
+        #expect(call["isError"] as? Bool != true)
         let text = try #require((call["content"] as? [[String: Any]])?.first?["text"] as? String)
         #expect(text.hasPrefix("from: 1\nupTo: 1\nmore: false\ncount: 1"))
         #expect(text.contains("Called the supplier"))

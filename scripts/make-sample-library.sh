@@ -19,8 +19,8 @@ if [ -e "$root" ] && [ -n "$(ls -A "$root")" ]; then
 fi
 mkdir -p "$root"
 
-version="0.24.0"
-model="FluidInference/parakeet-ultra-coreml"
+version="0.28.0"
+model="FluidInference/cohere-transcribe-2.0-nano-coreml"
 diarizer="FluidInference/speaker-diarization-coreml"
 
 # Local UTC offset as +02:00 (RFC 3339), the form Roger writes.

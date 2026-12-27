@@ -5,7 +5,7 @@ import os
 
 private let logger = Logger(subsystem: "com.jordiboehme.roger", category: "AudioFileLoader")
 
-/// Reads an audio file into 16 kHz mono Float32 samples for Parakeet, reading
+/// Reads an audio file into 16 kHz mono Float32 samples for the speech model, reading
 /// past packets the system decoder cannot handle.
 ///
 /// FluidAudio's `AudioConverter.resampleAudioFile` treats any read error after

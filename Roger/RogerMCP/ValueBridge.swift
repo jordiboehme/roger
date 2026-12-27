@@ -14,7 +14,6 @@ enum ValueBridge {
         case .int(let number): return .int(number)
         case .double(let number): return .double(number)
         case .string(let text): return .string(text)
-        case .data(_, let data): return .string(data.base64EncodedString())
         case .array(let items): return .array(items.map(toolValue))
         case .object(let fields): return .object(fields.mapValues(toolValue))
         }

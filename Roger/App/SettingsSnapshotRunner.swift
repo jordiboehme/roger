@@ -1,5 +1,6 @@
 #if DEBUG
 import AppKit
+import SwiftUI
 import os
 
 private let logger = Logger(subsystem: "com.jordiboehme.roger", category: "SettingsSnapshot")
@@ -10,7 +11,8 @@ private let logger = Logger(subsystem: "com.jordiboehme.roger", category: "Setti
 /// (or `scripts/settings-snapshots.sh <folder>`). Per pane it writes
 /// `settings-<pane>.png` (light, tall enough for the whole pane),
 /// `settings-<pane>-dark.png` and `settings-<pane>-min.png` (the minimum
-/// window size, to see what gets cut off). The run remembers no pane and
+/// window size, to see what gets cut off), then `popover` and `onboarding-<n>`,
+/// light and dark. The run remembers no pane and
 /// no window frame, and it changes no setting except the one-time
 /// duration migration.
 @MainActor
@@ -72,6 +74,26 @@ enum SettingsSnapshotRunner {
             }
         }
         window.appearance = nil
+
+        let coordinator = sharedCoordinator
+        coordinator.appState.lastTranscription = "Can you move the review to Thursday? I need one more day for the numbers."
+        await render(MenuBarView().environment(coordinator), name: "popover", into: folder)
+        for step in 0..<OnboardingView.totalSteps {
+            await render(OnboardingView(step: step).environment(coordinator), name: "onboarding-\(step + 1)", into: folder)
+        }
+    }
+
+    /// A view that has no window of its own, light and dark.
+    private static func render(_ view: some View, name: String, into folder: URL) async {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
+        for (suffix, appearance) in [("", NSAppearance.Name.aqua), ("-dark", .darkAqua)] {
+            window.appearance = NSAppearance(named: appearance)
+            await LibrarySnapshotRunner.settle(seconds: 0.5)
+            LibrarySnapshotRunner.render(window, "\(name)\(suffix).png", into: folder)
+        }
+        window.close()
     }
 }
 #endif

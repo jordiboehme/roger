@@ -26,7 +26,7 @@ final class AudioCaptureService: @unchecked Sendable {
     /// recording's own `engine.start()` would hang just as long.
     private let stateLock = NSRecursiveLock()
 
-    /// Target sample rate for WhisperKit (16kHz mono)
+    /// Sample rate the speech model expects (16 kHz mono)
     static let targetSampleRate: Double = 16000
 
     /// Duration of the silent warm-up capture that wakes the CoreAudio HAL.
@@ -281,7 +281,7 @@ final class AudioCaptureService: @unchecked Sendable {
             return CaptureResult(samples: nil, health: health, startedAt: startedAt)
         }
 
-        let peakAmplitude = samples.map { abs($0) }.max() ?? 0
+        let peakAmplitude = samples.reduce(0) { max($0, abs($1)) }
         logger.notice("Captured \(samples.count) samples (\(String(format: "%.1f", Double(samples.count) / Self.targetSampleRate))s), peak amplitude: \(String(format: "%.4f", peakAmplitude))")
         return CaptureResult(samples: samples, health: health, startedAt: startedAt)
     }

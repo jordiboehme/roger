@@ -1,7 +1,6 @@
 import AVFoundation
 import Foundation
 import FluidAudio
-import NaturalLanguage
 import os
 
 private let logger = Logger(subsystem: "com.jordiboehme.roger", category: "Transcription")
@@ -14,15 +13,21 @@ struct ModelSetupProgress: Sendable, Equatable {
     let stage: String
 }
 
-/// On-device speech-to-text via FluidAudio's Parakeet Ultra (CoreML, runs on
-/// the Apple Neural Engine). Transcription is batch: the caller captures the
-/// whole audio buffer and hands it over on stop. `AsrManager` is an actor, so
-/// this is a thin lifecycle wrapper that maps Roger's language pin to Parakeet's
-/// optional `Language` script hint.
+/// On-device speech-to-text via FluidAudio's Cohere Transcribe 2 Nano (CoreML,
+/// runs on the Apple Neural Engine). Transcription is batch: the caller
+/// captures the whole audio buffer and hands it over on stop. `CoherePipeline`
+/// is an actor, so this is a thin lifecycle wrapper that maps Roger's language
+/// codes and results.
 final class TranscriptionEngine: @unchecked Sendable {
-    /// Set once during `setup`, then read-only — single-writer-before-use, same
-    /// ownership discipline the previous WhisperKit wrapper relied on.
-    private var asrManager: AsrManager?
+    /// Set once during `setup`, then read-only: a single writer before use.
+    private var models: CoherePipeline.LoadedModels?
+    private let pipeline = CoherePipeline()
+    /// Folder that holds one subfolder per model. Tests pass their own.
+    private let modelsRoot: URL
+
+    init(modelsRoot: URL = MLModelConfigurationUtils.defaultModelsDirectory()) {
+        self.modelsRoot = modelsRoot
+    }
 
     struct TranscriptionResult: Sendable {
         let text: String
@@ -38,41 +43,53 @@ final class TranscriptionEngine: @unchecked Sendable {
         let audioSamples: [Float]
     }
 
-    var isReady: Bool { asrManager != nil }
+    var isReady: Bool { models != nil }
 
-    /// The single multilingual model Roger uses: Parakeet Ultra, a post-trained
-    /// v3 with the same 25 languages, tokenizer and speed but lower error rates.
-    static let modelVersion: AsrModelVersion = .ultra
-    static let modelName = "Parakeet Ultra"
+    /// The single multilingual model Roger uses: 14 languages, 450M parameters.
+    static let model: CohereAsrConfig.Model = .transcribe2Nano
+    static let modelName = "Cohere Transcribe 2 Nano"
+    static var repo: Repo { model.repo }
+    /// Every word as spoken. What gets cleaned up is up to the preset.
+    static let transcriptMode: CohereAsrConfig.TranscriptMode = .verbatim
 
-    /// Models earlier Roger versions downloaded. Removed once the current model
-    /// is loaded, so an upgrade never leaves an unused ~480 MB bundle behind.
-    private static let legacyModelVersions: [AsrModelVersion] = [.v3]
-
-    /// Downloads (first launch) and loads Parakeet Ultra. `melChunkContext:
-    /// false` is the recommended setting for v3-family multilingual long-form
-    /// audio (avoids an English-bias drift at chunk boundaries on e.g. German
-    /// meeting audio).
-    func setup(progressHandler: @Sendable @escaping (ModelSetupProgress) -> Void) async throws {
-        guard asrManager == nil else { return }
-        let models = try await AsrModels.downloadAndLoad(version: Self.modelVersion) { progress in
-            progressHandler(ModelSetupProgress(
-                fraction: progress.fractionCompleted,
-                stage: Self.stageDescription(for: progress.phase)
-            ))
-        }
-        asrManager = AsrManager(config: ASRConfig(melChunkContext: false), models: models)
-        logger.info("\(Self.modelName, privacy: .public) ready")
-        Self.removeLegacyModels()
+    /// Folders of models earlier Roger versions downloaded. Removed once the
+    /// current model is loaded, so an upgrade never leaves an unused model behind.
+    static let legacyModelFolders = [AsrModelVersion.v3, .ultra].map {
+        AsrModels.defaultCacheDirectory(for: $0).lastPathComponent
     }
 
-    /// Deletes caches of models Roger no longer uses. Only called after the
-    /// current model loaded, so a failed download never costs the old one.
-    private static func removeLegacyModels() {
-        let current = AsrModels.defaultCacheDirectory(for: modelVersion).standardizedFileURL
-        for version in legacyModelVersions {
-            let dir = AsrModels.defaultCacheDirectory(for: version).standardizedFileURL
-            guard dir != current, FileManager.default.fileExists(atPath: dir.path) else { continue }
+    /// Downloads (first launch) and loads the model. A damaged download is
+    /// removed and fetched again once.
+    func setup(progressHandler: @Sendable @escaping (ModelSetupProgress) -> Void) async throws {
+        guard models == nil else { return }
+        let directory = modelsRoot.appendingPathComponent(Self.repo.folderName, isDirectory: true)
+        models = try await ModelHub.loadWithRecovery(
+            Self.repo,
+            directory: modelsRoot,
+            requiredFiles: ModelNames.CohereTranscribe.requiredModelsNanoWithWordTimestamps,
+            progressHandler: { progress in
+                progressHandler(ModelSetupProgress(
+                    fraction: progress.fractionCompleted,
+                    stage: Self.stageDescription(for: progress.phase)
+                ))
+            },
+            load: {
+                progressHandler(ModelSetupProgress(fraction: 0.9, stage: "Optimizing for Neural Engine…"))
+                return try await CoherePipeline.loadModels(
+                    encoderDir: directory, decoderDir: directory, vocabDir: directory, model: Self.model
+                )
+            }
+        )
+        logger.info("\(Self.modelName, privacy: .public) ready")
+        Self.removeLegacyModels(in: modelsRoot)
+    }
+
+    /// Deletes models Roger no longer uses. Only called after the current
+    /// model loaded, so a failed download never costs the old one.
+    static func removeLegacyModels(in root: URL) {
+        for folder in legacyModelFolders {
+            let dir = root.appendingPathComponent(folder, isDirectory: true)
+            guard FileManager.default.fileExists(atPath: dir.path) else { continue }
             do {
                 try FileManager.default.removeItem(at: dir)
                 logger.notice("Removed legacy model at \(dir.path, privacy: .public)")
@@ -82,8 +99,6 @@ final class TranscriptionEngine: @unchecked Sendable {
         }
     }
 
-    /// FluidAudio's fraction already spans download (0-0.5) and CoreML
-    /// compilation (0.5-1.0), so the stage label is the only mapping needed.
     private static func stageDescription(for phase: DownloadPhase) -> String {
         switch phase {
         case .listing:
@@ -96,93 +111,88 @@ final class TranscriptionEngine: @unchecked Sendable {
     }
 
     func uninstall() async {
-        asrManager = nil
-        let dir = AsrModels.defaultCacheDirectory(for: Self.modelVersion)
-        try? FileManager.default.removeItem(at: dir)
-        logger.info("Parakeet model removed from \(dir.path, privacy: .public)")
-        Self.removeLegacyModels()
+        models = nil
+        ModelHub.clearCache(for: Self.repo, directory: modelsRoot)
+        logger.info("\(Self.modelName, privacy: .public) removed")
+        Self.removeLegacyModels(in: modelsRoot)
     }
 
     // MARK: - Transcription
 
     /// Transcribes a captured 16 kHz mono buffer (dictation, batch-on-release).
-    func transcribe(audioBuffer: [Float], languageOverride: String?) async throws -> TranscriptionResult {
-        guard let asrManager else { throw TranscriptionError.engineNotReady }
-        var state = try TdtDecoderState()
-        let result = try await asrManager.transcribe(
-            audioBuffer,
-            decoderState: &state,
-            language: Self.languageHint(languageOverride)
-        )
-        return Self.makeResult(from: result, languageOverride: languageOverride)
-    }
-
-    /// Transcribes an audio file directly (menu-bar drag-and-drop). FluidAudio
-    /// chunks the samples internally.
-    func transcribeFile(url: URL, languageOverride: String?) async throws -> TranscriptionResult {
-        guard let asrManager else { throw TranscriptionError.engineNotReady }
-        // Load through Roger's tolerant reader rather than handing FluidAudio
-        // the URL: its reader stops silently at the first mid-file decode error.
-        let samples = try AudioFileLoader.load16kMono(url)
-        var state = try TdtDecoderState()
-        let result = try await asrManager.transcribe(
-            samples,
-            decoderState: &state,
-            language: Self.languageHint(languageOverride)
-        )
-        return Self.makeResult(from: result, languageOverride: languageOverride)
+    func transcribe(_ samples: [Float], language: SpeechLanguage.Choice) async throws -> TranscriptionResult {
+        Self.makeResult(from: try await run(samples, language: language), language: language)
     }
 
     /// Transcribes a file and returns token timings + decoded samples so the
     /// caller can diarize (file transcription, meeting tracks) off the same data.
-    func transcribeFileDetailed(url: URL, languageOverride: String?) async throws -> DetailedTranscriptionResult {
-        let samples = try AudioFileLoader.load16kMono(url)
-        return try await transcribeSamplesDetailed(samples, languageOverride: languageOverride)
+    func transcribeFileDetailed(url: URL, language: SpeechLanguage.Choice) async throws -> DetailedTranscriptionResult {
+        try await transcribeSamplesDetailed(AudioFileLoader.load16kMono(url), language: language)
     }
 
     /// Same as `transcribeFileDetailed` for callers that assembled the 16 kHz
     /// mono samples themselves (meeting checkpoints reading CAF chunks
     /// mid-recording).
-    func transcribeSamplesDetailed(_ samples: [Float], languageOverride: String?) async throws -> DetailedTranscriptionResult {
-        guard let asrManager else { throw TranscriptionError.engineNotReady }
-        var state = try TdtDecoderState()
-        let result = try await asrManager.transcribe(
-            samples,
-            decoderState: &state,
-            language: Self.languageHint(languageOverride)
-        )
+    func transcribeSamplesDetailed(_ samples: [Float], language: SpeechLanguage.Choice) async throws -> DetailedTranscriptionResult {
+        let output = try await run(samples, language: language)
+        let result = Self.makeResult(from: output, language: language)
         return DetailedTranscriptionResult(
-            result: Self.makeResult(from: result, languageOverride: languageOverride),
-            tokenTimings: result.tokenTimings ?? [],
+            result: result,
+            tokenTimings: TranscriptTimings.complete(
+                output.tokenTimings ?? [], text: result.text, duration: Self.seconds(of: samples)
+            ),
             audioSamples: samples
         )
     }
 
     // MARK: - Helpers
 
-    private static func makeResult(from result: ASRResult, languageOverride: String?) -> TranscriptionResult {
+    /// Silent windows are skipped: the model can make up words for them.
+    /// Very fast speech can fill a 35 s window before its end. Then the audio
+    /// runs again in shorter pieces cut at pauses, so nothing is lost.
+    private func run(_ samples: [Float], language: SpeechLanguage.Choice) async throws -> CoherePipeline.TranscriptionResult {
+        guard let models else { throw TranscriptionError.engineNotReady }
+        let named = language.named(forSeconds: Self.seconds(of: samples)).flatMap(CohereAsrConfig.Language.init(rawValue:))
+        // Overlapping windows lose sentences in Japanese and Chinese. FluidAudio
+        // cuts at pauses only when the language is named, so the main language counts too.
+        let expected = language.pinned ?? language.main
+        let cutsAtPauses = expected == "ja" || expected == "zh"
+        let result = try await pipeline.transcribeLong(
+            audio: samples, models: models, language: named, transcriptMode: Self.transcriptMode,
+            chunking: cutsAtPauses ? .pauseAligned() : .automatic, skipSilentWindows: true
+        )
+        guard result.cappedWindows > 0 else { return result }
+        logger.notice("\(result.cappedWindows, privacy: .public) windows were too dense, transcribing in shorter pieces")
+        // One window is never cut, so pad a short recording past it.
+        let missing = CohereAsrConfig.maxSamples + 1 - samples.count
+        let retry: CoherePipeline.TranscriptionResult
+        do {
+            retry = try await pipeline.transcribeLong(
+                audio: missing > 0 ? samples + [Float](repeating: 0, count: missing) : samples,
+                models: models, language: named, transcriptMode: Self.transcriptMode,
+                chunking: .pauseAligned(maxSeconds: 20), skipSilentWindows: true
+            )
+        } catch where !(error is CancellationError) {
+            // The first pass misses words at most, so it is better than nothing.
+            logger.error("The second pass failed: \(error.localizedDescription, privacy: .public)")
+            return result
+        }
+        if retry.cappedWindows > 0 {
+            logger.error("\(retry.cappedWindows, privacy: .public) pieces are still too dense, words can be missing")
+        }
+        return retry
+    }
+
+    private static func seconds(of samples: [Float]) -> Double {
+        Double(samples.count) / Double(CohereAsrConfig.sampleRate)
+    }
+
+    private static func makeResult(from result: CoherePipeline.TranscriptionResult, language: SpeechLanguage.Choice) -> TranscriptionResult {
         let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
         return TranscriptionResult(
             text: text,
-            detectedLanguage: resolveLanguage(override: languageOverride, text: text)
+            detectedLanguage: language.pinned ?? SpeechLanguage.detect(in: text, main: language.main)
         )
-    }
-
-    /// Maps Roger's ISO-639-1 language pin to Parakeet's optional script hint.
-    /// `nil` (multilingual / auto) leaves the model to detect across all 25 languages.
-    private static func languageHint(_ code: String?) -> Language? {
-        guard let code else { return nil }
-        return Language(rawValue: code)
-    }
-
-    /// Parakeet doesn't emit a detected-language tag. If the pin forced one we
-    /// already know it; otherwise detect locally from the output text.
-    private static func resolveLanguage(override: String?, text: String) -> String? {
-        if let override { return override }
-        guard !text.isEmpty else { return nil }
-        let recognizer = NLLanguageRecognizer()
-        recognizer.processString(text)
-        return recognizer.dominantLanguage?.rawValue
     }
 }
 

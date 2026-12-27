@@ -179,7 +179,7 @@ enum MeetingTranscriptMerger {
                 paragraphs.append(Paragraph(
                     speaker: currentSpeaker,
                     startTime: currentStart,
-                    text: collapseWhitespace(currentTexts.joined(separator: " "))
+                    text: SpeakerAligner.joined(currentTexts.map(collapseWhitespace))
                 ))
                 currentSpeaker = entry.speaker
                 currentStart = entry.start
@@ -195,7 +195,7 @@ enum MeetingTranscriptMerger {
         paragraphs.append(Paragraph(
             speaker: currentSpeaker,
             startTime: currentStart,
-            text: collapseWhitespace(currentTexts.joined(separator: " "))
+            text: SpeakerAligner.joined(currentTexts.map(collapseWhitespace))
         ))
         return paragraphs
     }

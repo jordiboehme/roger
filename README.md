@@ -17,15 +17,15 @@ Roger lives in your menu bar and turns your voice into text - in any app. Hold a
 
 ## Features
 
-- **Near-instant results** - release the key and a full minute of dictation transcribes in well under a second, entirely on Apple Silicon's Neural Engine
+- **Fast results** - release the key and a full minute of dictation transcribes in about a second, entirely on Apple Silicon's Neural Engine
 - **Works everywhere** - Notes, Warp, VS Code, Slack, browsers - if it has a cursor, Roger can type into it
 - **Drop files to transcribe** - drag an audio or video file onto the menu bar icon (or pick Open With > Roger, or Services > Transcribe with Roger in Finder) and Roger writes a Markdown transcript into the library, or next to the source file if you prefer. Works on `.m4a`, `.mp3`, `.wav`, `.mp4`, `.mov` and anything else AVFoundation can open. Always runs locally
 - **Feeds your agents** - a small MCP server inside Roger tells Claude Code, Codex, Gemini CLI, Cursor, Copilot CLI, Kiro and Claude Desktop what is new in your library: log entries, meetings and transcripts. Your agent picks them up, files them into its knowledge base and confirms. Nothing is read twice, nothing is missed and Roger does not even have to run
 - **Record meetings** - capture your mic and the system audio (what the other side says) on two separate tracks. Roger encodes both, transcribes each track and diarizes the remote one, then writes a diarized markdown transcript with `Me` and `Other 1, 2…` labels and absolute timestamps - ready for your knowledge base. Saved to your library, optional global hotkey, optional mic-side diarization for shared-mic setups
 - **Slide checkpoints** - drop a screenshot of a shared slide onto the recording overlay and Roger saves it next to a timestamped transcript segment of the audio since the last drop, while the recording keeps running. The session folder becomes a chronological record of what was said and shown, ready for an AI agent
 - **Mute yourself everywhere** - while a meeting is recording, tap your dictation hotkey to toggle a system-level mic mute. One press silences you in Teams, Zoom, Meet and Roger's own track at once - no per-app setup, no plugin
-- **Completely private** - Powered by [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra), a post-trained [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), via [FluidAudio](https://github.com/FluidInference/FluidAudio) on Apple Silicon. Your audio never leaves your Mac
-- **Speaks your language** - English and German with automatic detection, plus 23 more European languages via Parakeet's multilingual model
+- **Completely private** - Powered by [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) via [FluidAudio](https://github.com/FluidInference/FluidAudio) on Apple Silicon. Your audio never leaves your Mac
+- **Speaks your language** - 14 languages with automatic detection: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish and Vietnamese. Set your main language to help with very short dictations
 - **Cheat-sheet menu bar** - one glance at the popup tells you which Caps Lock combo maps to which preset
 - **Quick copy** - click the last-dictation preview in the menu bar to drop it on the clipboard, handy when the insertion target wasn't quite right
 - **Modifier-bound presets** - bind your favorite presets to `⇪ + ⇧/⌥/⌃/⌘` for instant access
@@ -74,7 +74,7 @@ Then move `build/Roger.app` to `/Applications` and launch it.
 
 ## How It Works
 
-Roger captures audio from the first connected mic on your priority list (the system default is always the last fallback), transcribes it on-device using [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) (built on [NVIDIA Parakeet TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3)) via [FluidAudio](https://github.com/FluidInference/FluidAudio) (CoreML on the Neural Engine), optionally cleans up the text with an AI provider and inserts the result at your cursor. Transcription kicks off the instant you release the key and is fast enough that even a long dictation is ready in a moment. Insertion uses the Accessibility API directly, with a clipboard+paste fallback for Electron apps.
+Roger captures audio from the first connected mic on your priority list (the system default is always the last fallback), transcribes it on-device using [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) via [FluidAudio](https://github.com/FluidInference/FluidAudio) (CoreML on the Neural Engine), optionally cleans up the text with an AI provider and inserts the result at your cursor. Transcription kicks off the instant you release the key and is fast enough that even a long dictation is ready in a moment. Insertion uses the Accessibility API first. Where an app does not support it (terminals, Electron apps), Roger types the text. Only text with line breaks and remote desktops go through the clipboard, and your clipboard comes back once the app has read it. When Roger sees that the text did not arrive, it tells you and leaves it on the clipboard.
 
 ### Transcribing files
 
@@ -173,7 +173,7 @@ type: source
 title: "Meeting 2026-10-08 14:03"
 description: "Meeting transcript, 31 minutes, 2 speakers, recorded and transcribed on this Mac by Roger."
 tags: [meeting, transcript]
-generated: { by: roger/0.22.0, model: "FluidInference/parakeet-ultra-coreml", at: 2026-10-08T14:35:12+02:00 }
+generated: { by: roger/0.28.0, model: "FluidInference/cohere-transcribe-2.0-nano-coreml", at: 2026-10-08T14:35:12+02:00 }
 recorded_at: 2026-10-08
 source_date: 2026-10-08
 temporal_confidence: explicit

@@ -3,10 +3,16 @@ import SwiftUI
 struct OnboardingView: View {
     @Environment(AppCoordinator.self) private var coordinator
     var onComplete: (() -> Void)?
-    @State private var currentStep = 0
+    @State private var currentStep: Int
     @State private var capsLockRemapped = false
+    @State private var capsLockFailed = false
 
-    private let totalSteps = 4
+    init(step: Int = 0, onComplete: (() -> Void)? = nil) {
+        _currentStep = State(initialValue: step)
+        self.onComplete = onComplete
+    }
+
+    static let totalSteps = 4
 
     var body: some View {
         VStack(spacing: 0) {
@@ -14,7 +20,7 @@ struct OnboardingView: View {
             VStack(spacing: 8) {
                 Image(systemName: "waveform")
                     .font(.system(size: 36))
-                    .foregroundColor(.accentColor)
+                    .foregroundStyle(Color.accentColor)
                 Text("Welcome to Roger")
                     .font(.title2.bold())
                 Text("Speech-to-Text for macOS")
@@ -26,7 +32,7 @@ struct OnboardingView: View {
 
             // Step indicator
             HStack(spacing: 8) {
-                ForEach(0..<totalSteps, id: \.self) { step in
+                ForEach(0..<Self.totalSteps, id: \.self) { step in
                     HStack(spacing: 4) {
                         Circle()
                             .fill(step == currentStep ? Color.accentColor : step < currentStep ? .green : .secondary.opacity(0.3))
@@ -40,6 +46,8 @@ struct OnboardingView: View {
                 }
             }
             .padding(.bottom, 12)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Step \(currentStep + 1) of \(Self.totalSteps), \(stepName(currentStep))")
 
             Divider()
 
@@ -63,15 +71,17 @@ struct OnboardingView: View {
                     Button("Back") { currentStep -= 1 }
                 }
                 Spacer()
-                if currentStep < totalSteps - 1 {
+                if currentStep < Self.totalSteps - 1 {
                     Button("Next") { currentStep += 1 }
                         .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.defaultAction)
                 } else {
                     Button("Get Started") {
                         coordinator.appState.hasCompletedOnboarding = true
                         onComplete?()
                     }
                     .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
                     .disabled(!coordinator.transcriptionEngine.isReady)
                 }
             }
@@ -168,13 +178,27 @@ struct OnboardingView: View {
                     .foregroundStyle(.green)
             } else {
                 Button("Enable Caps Lock Remap") {
-                    let success = HotkeyManager.remapCapsLockToF18()
-                    if success {
-                        try? HotkeyManager.installRemapLaunchAgent()
-                        capsLockRemapped = true
+                    capsLockRemapped = HotkeyManager.remapCapsLockToF18()
+                    capsLockFailed = !capsLockRemapped
+                    if capsLockRemapped {
+                        do {
+                            try HotkeyManager.installRemapLaunchAgent()
+                        } catch {
+                            capsLockFailed = true
+                        }
                     }
                 }
                 .buttonStyle(.bordered)
+            }
+
+            if capsLockFailed {
+                Text(capsLockRemapped
+                    ? "This works until you restart your Mac. Click Keep at Login in Settings > Permissions to keep it."
+                    : "Roger could not remap Caps Lock. Try again in Settings > Permissions.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 20)
             }
 
             Text("Optional. You can also configure a different shortcut in Settings > General.")
@@ -195,7 +219,7 @@ struct OnboardingView: View {
             stepHeader(
                 icon: "cpu",
                 title: "Speech Recognition Model",
-                description: "Roger uses an on-device model (~500 MB). Your voice data never leaves your Mac."
+                description: "Roger uses an on-device model (about 500 MB). Your voice data never leaves your Mac."
             )
 
             if coordinator.transcriptionEngine.isReady {
@@ -246,13 +270,14 @@ struct OnboardingView: View {
         VStack(spacing: 8) {
             Image(systemName: icon)
                 .font(.system(size: 28))
-                .foregroundColor(.accentColor)
+                .foregroundStyle(Color.accentColor)
             Text(title)
                 .font(.headline)
             Text(description)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 20)
         }
     }

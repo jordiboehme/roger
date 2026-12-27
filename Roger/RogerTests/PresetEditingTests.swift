@@ -84,12 +84,12 @@ struct PresetLanguageWarningTests {
 
     @Test func warnsWhenAppleIntelligenceLacksThePinnedLanguage() throws {
         let unsupported = try #require(
-            WhisperLanguage.all.first { !AppleIntelligenceLanguageSupport.supports(languageCode: $0.code) }
+            SpeechLanguage.all.first { !AppleIntelligenceLanguageSupport.supports(languageCode: $0.code) }
         )
         var preset = DictationPreset.polished
         preset.language = unsupported.code
         let warning = try #require(PresetsPane.languageWarning(preset: preset, provider: .appleIntelligence))
-        #expect(warning.contains(WhisperLanguage.displayName(for: unsupported.code)))
+        #expect(warning.contains(SpeechLanguage.displayName(for: unsupported.code)))
         #expect(warning.contains("text model"))
     }
 }

@@ -99,8 +99,8 @@ struct AppleIntelligenceFallbackService: LLMService {
 }
 
 /// Apple Intelligence's FoundationModels supports a small curated language set
-/// that's narrower than Whisper's. Used by the preset editor to warn users
-/// when they pin a Whisper language the local AI step won't be able to follow.
+/// that's narrower than the speech model's. Used by the preset editor to warn users
+/// when they pin a language the local AI step won't be able to follow.
 enum AppleIntelligenceLanguageSupport {
     /// Hardcoded fallback for builds running on macOS < 26 where the runtime
     /// list isn't available. The macOS-26 path below wins when present, so
