@@ -27,10 +27,13 @@ enum MeetingTranscriptMerger {
     /// from the system m4a, aligned to the ASR token timings. `breaks` are
     /// session offsets (screenshot times) where a paragraph must end, so an
     /// image lands where it was taken and not after a long monologue.
+    /// `systemNames` gives system clusters a real name (by cluster ID); the
+    /// others stay "Other N".
     static func merge(
         mic: MicInput,
         systemSpeakerSegments: [SpeakerSegment],
-        breaks: [Double] = []
+        breaks: [Double] = [],
+        systemNames: [String: String] = [:]
     ) -> [Paragraph] {
         // 1. Resolve mic-side: produce labelled (speaker, start, end, text)
         // entries, plus the set of mic cluster IDs that should NOT be in
@@ -88,7 +91,7 @@ enum MeetingTranscriptMerger {
                 start: Float(seg.startTime),
                 end: Float(seg.endTime),
                 text: text,
-                forcedLabel: nil
+                forcedLabel: systemNames[seg.speakerId]
             ))
         }
 
@@ -141,7 +144,7 @@ enum MeetingTranscriptMerger {
         let start: Float
         let end: Float
         let text: String
-        /// When non-nil the label is fixed (currently only "Me"). Otherwise
+        /// When non-nil the label is fixed ("Me" or a real name). Otherwise
         /// the entry is pooled into the unified Other N namespace.
         let forcedLabel: String?
     }

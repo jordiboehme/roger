@@ -33,6 +33,11 @@ struct MeetingCheckpointMarker: Codable, Sendable, Equatable {
     /// Screenshot filename inside the session folder, e.g.
     /// "2026-07-23 14-42-17.png".
     let imageFile: String
+    /// True for an image Roger took of a shared screen. It shows up in the
+    /// transcript, but does not split it into segment files.
+    var automatic: Bool? = nil
+
+    var splitsTranscript: Bool { automatic != true }
 }
 
 /// On-disk shape of `markers.json`. `sessionStartedAt` is persisted so crash
@@ -102,7 +107,7 @@ final class MeetingCheckpointStore {
     /// the stem collides with no prior marker and no existing file in the
     /// folder. Does not persist — call `append(_:)` once the screenshot is
     /// safely on disk.
-    func makeMarker(capturedAt: Date, fileExtension: String) -> MeetingCheckpointMarker {
+    func makeMarker(capturedAt: Date, fileExtension: String, automatic: Bool = false) -> MeetingCheckpointMarker {
         var stemDate = capturedAt
         while stemCollides(Self.stem(for: stemDate)) {
             stemDate = stemDate.addingTimeInterval(1)
@@ -112,7 +117,8 @@ final class MeetingCheckpointStore {
             capturedAt: capturedAt,
             offsetSeconds: capturedAt.timeIntervalSince(file.sessionStartedAt),
             stemDate: stemDate,
-            imageFile: "\(Self.stem(for: stemDate)).\(fileExtension)"
+            imageFile: "\(Self.stem(for: stemDate)).\(fileExtension)",
+            automatic: automatic ? true : nil
         )
     }
 
@@ -143,7 +149,7 @@ final class MeetingCheckpointStore {
     /// stems would sort ".md" before ".png").
     func chunkContext(for marker: MeetingCheckpointMarker) -> (chunkStart: Date, previousOffset: Double) {
         let previous = file.markers
-            .filter { $0.id != marker.id && $0.offsetSeconds <= marker.offsetSeconds }
+            .filter { $0.splitsTranscript && $0.id != marker.id && $0.offsetSeconds <= marker.offsetSeconds }
             .max { $0.offsetSeconds < $1.offsetSeconds }
         guard let previous else {
             return (file.sessionStartedAt, 0)
@@ -153,11 +159,13 @@ final class MeetingCheckpointStore {
 
     /// All segment boundaries for finalisation: each segment's start date
     /// (drives its filename) paired with its half-open paragraph-offset
-    /// range. The trailing segment runs to infinity. Empty markers → empty.
+    /// range. The trailing segment runs to infinity. Only screenshots the
+    /// user dropped split the transcript; without one the result is empty.
     static func chunks(
         sessionStartedAt: Date,
         markers: [MeetingCheckpointMarker]
     ) -> [(start: Date, range: Range<Double>)] {
+        let markers = markers.filter(\.splitsTranscript)
         guard !markers.isEmpty else { return [] }
         let sorted = markers.sorted { $0.offsetSeconds < $1.offsetSeconds }
         var result: [(start: Date, range: Range<Double>)] = []
