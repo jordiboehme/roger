@@ -26,6 +26,9 @@ struct MeetingTranscriptionPipeline: Sendable {
         /// Runs the preset's AI steps per paragraph. Only logs with system
         /// audio pass one; meetings pass none and stay fully on-device.
         var llmService: (any LLMService)? = nil
+        /// Who Teams marked as speaking. Gives the voices of the system track
+        /// their names; nil leaves them "Other N".
+        var teamsSpeakers: TeamsSpeakerTimeline? = nil
     }
 
     enum TrackSource: Sendable {
@@ -38,6 +41,8 @@ struct MeetingTranscriptionPipeline: Sendable {
         let paragraphs: [MeetingTranscriptMerger.Paragraph]
         let language: String?
         let diarizationFailed: Bool
+        /// What `teamsSpeakers` said about each voice, for the debug log.
+        var speakerMatches: [TeamsSpeakerTimeline.Match] = []
     }
 
     /// `progress` spans 0-1 across all stages and may fire from any thread.
@@ -83,10 +88,13 @@ struct MeetingTranscriptionPipeline: Sendable {
         // filler removal stay scoped to a single speaker. AI steps run only
         // when a caller passes an `llmService` (logs with system audio);
         // meetings pass none and use a preset without AI steps.
+        let matches = config.teamsSpeakers?.matches(for: systemSegments) ?? []
+        let names = matches.compactMap { match in match.name.map { (match.voice, $0) } }
         let mergedParagraphs = MeetingTranscriptMerger.merge(
             mic: micInput,
             systemSpeakerSegments: systemSegments,
-            breaks: breaks
+            breaks: breaks,
+            systemNames: Dictionary(names, uniquingKeysWith: { first, _ in first })
         )
 
         let languageCode = micTrack?.result.detectedLanguage ?? systemTrack?.result.detectedLanguage
@@ -127,7 +135,8 @@ struct MeetingTranscriptionPipeline: Sendable {
         return Output(
             paragraphs: paragraphs,
             language: languageCode,
-            diarizationFailed: diarizationFailed
+            diarizationFailed: diarizationFailed,
+            speakerMatches: matches
         )
     }
 

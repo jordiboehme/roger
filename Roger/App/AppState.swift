@@ -161,6 +161,14 @@ final class AppState {
     var meetingDiarizeMic: Bool {
         didSet { defaults.set(meetingDiarizeMic, forKey: "meetingDiarizeMic") }
     }
+    /// Experimental: names the speakers of a Teams meeting.
+    var experimentalTeamsNames: Bool {
+        didSet { defaults.set(experimentalTeamsNames, forKey: "experimentalTeamsNames") }
+    }
+    /// Experimental: saves images of what others share in a Teams meeting.
+    var experimentalSharedScreens: Bool {
+        didSet { defaults.set(experimentalSharedScreens, forKey: "experimentalSharedScreens") }
+    }
     /// Preset used to post-process meeting transcripts (filler removal,
     /// dedup, custom dictionary, per-preset language pin). Constrained to
     /// presets without AI steps — meeting transcripts must never silently
@@ -404,6 +412,8 @@ final class AppState {
         self.meetingDiarizeSystem = storedDiarizeSystem ?? true
         let storedDiarizeMic = defaults.object(forKey: "meetingDiarizeMic") as? Bool
         self.meetingDiarizeMic = storedDiarizeMic ?? false
+        self.experimentalTeamsNames = defaults.bool(forKey: "experimentalTeamsNames")
+        self.experimentalSharedScreens = defaults.bool(forKey: "experimentalSharedScreens")
         self.meetingTranscriptionPresetID = UUID(uuidString: defaults.string(forKey: "meetingTranscriptionPresetID") ?? "")
             ?? DictationPreset.plain.id
 

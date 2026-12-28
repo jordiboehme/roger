@@ -42,7 +42,7 @@ struct SettingsPaneTests {
             ["General", "Presets", "Microphone"],
             ["Speech Model", "Text Model", "Files"],
             ["Library & Meetings", "Agents", "Commands"],
-            ["Permissions", "About"],
+            ["Permissions", "Experimental", "About"],
         ])
     }
 

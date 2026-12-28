@@ -13,6 +13,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
     case agents
     case commands
     case permissions
+    case experimental
     case about
 
     /// The blocks of the sidebar, top to bottom.
@@ -50,6 +51,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .agents: return "Agents"
         case .commands: return "Commands"
         case .permissions: return "Permissions"
+        case .experimental: return "Experimental"
         case .about: return "About"
         }
     }
@@ -66,6 +68,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .agents: return "point.3.connected.trianglepath.dotted"
         case .commands: return "terminal"
         case .permissions: return "hand.raised"
+        case .experimental: return "flask"
         case .about: return "info.circle"
         }
     }
@@ -83,6 +86,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .agents: return .teal
         case .commands: return .green
         case .permissions: return .indigo
+        case .experimental: return .mint
         case .about: return .gray
         }
     }
@@ -92,7 +96,7 @@ enum SettingsPane: String, CaseIterable, Identifiable, Hashable {
         case .general, .presets, .microphone: return .top
         case .model, .aiProvider, .files: return .transcription
         case .library, .agents, .commands: return .library
-        case .permissions, .about: return .bottom
+        case .permissions, .experimental, .about: return .bottom
         }
     }
 

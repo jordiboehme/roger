@@ -31,7 +31,7 @@ products=$(xcodebuild -project Roger.xcodeproj -scheme Roger -configuration Debu
 
 count=$(find "$out" -name '*.png' | wc -l | tr -d ' ')
 echo "$count images in $out"
-if [ "$count" -ne 43 ]; then
-  echo "error: expected 43 images" >&2
+if [ "$count" -ne 46 ]; then
+  echo "error: expected 46 images" >&2
   exit 1
 fi

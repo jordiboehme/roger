@@ -90,6 +90,7 @@ struct SettingsPaneContent: View {
         case .agents: AgentsPane()
         case .commands: CommandsPane()
         case .permissions: PermissionsPane()
+        case .experimental: ExperimentalPane()
         case .about: AboutPane()
         }
     }

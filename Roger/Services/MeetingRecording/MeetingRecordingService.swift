@@ -76,6 +76,9 @@ final class MeetingRecordingService {
     private var checkpointChain: Task<Void, Never>?
     private var checkpointTasks: [Task<Void, Never>] = []
 
+    /// Watches the Teams window during the recording (experimental).
+    @ObservationIgnored private var teamsObserver: TeamsMeetingObserver?
+
     init(
         appState: AppState,
         transcriptionEngine: TranscriptionEngine,
@@ -208,6 +211,7 @@ final class MeetingRecordingService {
         installSleepObserver()
 
         state = .recording(startedAt: session.startedAt)
+        await startTeamsObserver(for: session)
         logger.notice("Meeting recording started in \(session.folder.path, privacy: .public)")
     }
 
@@ -264,6 +268,43 @@ final class MeetingRecordingService {
         // session's own markers.json instead.
         checkpointStore = nil
         await runFinalisationPipeline()
+    }
+
+    // MARK: - Teams (experimental)
+
+    private func startTeamsObserver(for session: MeetingSession) async {
+        let options = TeamsMeetingObserver.Options(
+            names: appState.experimentalTeamsNames,
+            sharedScreens: appState.experimentalSharedScreens
+        )
+        guard options.isOn else { return }
+        let observer = TeamsMeetingObserver(folder: session.folder, startedAt: session.startedAt, options: options) { [weak self] png, capturedAt in
+            await self?.addSharedScreenImage(png, capturedAt: capturedAt)
+        }
+        teamsObserver = observer
+        await observer.start()
+    }
+
+    private func stopTeamsObserver() async {
+        await teamsObserver?.stop()
+        teamsObserver = nil
+    }
+
+    /// Saves an image of a shared screen with its marker. Unlike a dropped
+    /// screenshot it starts no transcription: there can be many of them.
+    private func addSharedScreenImage(_ png: Data, capturedAt: Date) -> String? {
+        guard case .recording = state, !stopRequested, let session, let store = checkpointStore else { return nil }
+        let marker = store.makeMarker(capturedAt: capturedAt, fileExtension: "png", automatic: true)
+        let destination = session.folder.appendingPathComponent(marker.imageFile)
+        do {
+            try png.write(to: destination, options: .atomic)
+            try store.append(marker)
+        } catch {
+            logger.error("Failed to save a shared screen image: \(error.localizedDescription, privacy: .public)")
+            try? FileManager.default.removeItem(at: destination)
+            return nil
+        }
+        return marker.imageFile
     }
 
     // MARK: - Screenshot Checkpoints
@@ -383,6 +424,8 @@ final class MeetingRecordingService {
             systemSamples.count >= minSamples ? .samples(systemSamples) : .absent
         if case .absent = mic, case .absent = system { return }
 
+        var config = config
+        config.teamsSpeakers = await teamsObserver?.currentTimeline()
         let output: MeetingTranscriptionPipeline.Output
         do {
             output = try await transcriptionPipeline().run(
@@ -454,7 +497,11 @@ final class MeetingRecordingService {
     }
 
     private func finalise(reason: FinaliseReason) async {
+        // The state changes only after a few waits: a second stop (or sleep)
+        // in between must not finalise again.
+        guard !stopRequested else { return }
         stopRequested = true
+        await stopTeamsObserver()
         // Settle checkpoint jobs before anything else — they read CAF chunks
         // and write segment files, both of which finalisation owns from here.
         await drainCheckpointJobs()
@@ -585,7 +632,9 @@ final class MeetingRecordingService {
         // post-processing for both finalisation and live checkpoints.
         // Finalisation is never cancelled, so the only throw the pipeline
         // can produce (CancellationError) is a defensive catch here.
-        let finalConfig = currentPipelineConfig()
+        var finalConfig = currentPipelineConfig()
+        // Only there when the names were switched on during the recording.
+        finalConfig.teamsSpeakers = TeamsSpeakerTimeline.load(from: session.folder)
         // `load` covers crash and sleep recovery, where the live store is gone.
         let checkpointFile = checkpointStore?.file ?? MeetingCheckpointStore.load(from: session.folder)
         let markers = checkpointFile?.markers ?? []
@@ -609,6 +658,7 @@ final class MeetingRecordingService {
 
         state = .finalising(progress: 0.85)
         let paragraphs = output.paragraphs
+        logSpeakerMatches(output.speakerMatches, people: finalConfig.teamsSpeakers?.people ?? [], folder: session.folder)
 
         let durationSeconds = computeDurationSeconds(
             startedAt: session.startedAt,
@@ -659,6 +709,18 @@ final class MeetingRecordingService {
         self.session = nil
         checkpointStore = nil
         logger.notice("Meeting recording finalised at \(session.folder.path, privacy: .public)")
+    }
+
+    /// Adds what became of the voices to the Teams debug log.
+    private func logSpeakerMatches(_ matches: [TeamsSpeakerTimeline.Match], people: [String], folder: URL) {
+        guard !matches.isEmpty, let session else { return }
+        var log = TeamsDebugLog(folder: folder, people: people)
+        let time = Date().timeIntervalSince(session.startedAt)
+        for match in matches {
+            let best = match.best.map { log.alias($0) } ?? "nobody"
+            let numbers = "\(Int((match.share * 100).rounded())) % of \(Int(match.seconds.rounded())) s"
+            log.write("match", "voice \(match.voice) \(match.name == nil ? "unclear, best is" : "=") \(best) (\(numbers))", at: time)
+        }
     }
 
     /// Encodes `segments` into `archive`. When `archive` already exists
@@ -749,6 +811,7 @@ final class MeetingRecordingService {
     }
 
     private func teardown(session: MeetingSession?, deleteFolder: Bool) async {
+        await stopTeamsObserver()
         await drainCheckpointJobs()
         checkpointStore = nil
         micTap?.stop()

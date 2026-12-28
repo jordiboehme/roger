@@ -71,6 +71,7 @@ Then move `build/Roger.app` to `/Applications` and launch it.
 - **Microphone permission** (prompted on first launch)
 - **Accessibility permission** (for text insertion and global hotkey)
 - **System Audio Recording permission** (prompted on first use, only needed if you record meetings or turn on system audio for a log)
+- **Screen Recording permission** (only needed for the experimental images of shared screens)
 
 ## How It Works
 
@@ -85,6 +86,8 @@ Drop any audio or video file on Roger's menu bar icon, or right-click it in Find
 Roger records your mic and everything you hear from the system on two separate tracks, encodes both as M4A on stop, then transcribes each track and diarizes the remote one to label participants. The result lands in a per-meeting folder under `~/Documents/Roger/Meetings/`, sorted by year and month, with `mic.m4a`, `system.m4a` and `transcript.md`. The markdown stamps every speaker turn with both an elapsed offset and the absolute local time, so a knowledge base can ingest it directly - and screenshots or notes you capture mid-call line up with what was said. Audio is chunked to disk every 30 minutes, so a crash mid-call doesn't lose work - Roger offers to finalise it on next launch. Start from the menu bar item or assign a global hotkey under Settings > General. While a recording is live, your dictation hotkey toggles a system-level mic mute - one press silences you in the meeting app and on the recording alike, with no per-app setup. Turn on mic-side speaker detection there too if more than one person speaks into the same mic.
 
 While a recording is live you can also drop screenshots of shared slides onto the floating overlay - straight from the macOS screenshot thumbnail, from Finder or from a browser. Each drop lands in the session folder named by its capture time and triggers a transcript segment covering the audio since the previous drop, written as a matching timestamped markdown file while the recording continues. Speaker labels stay stable across segments because every checkpoint transcribes the meeting from the start. On stop, Roger rewrites all segments from the final full-quality pass and weaves the screenshots into `transcript.md` as inline images, so the folder reads as a chronological dataset of what was said and shown - hand it to an AI agent and it can follow the meeting slide by slide.
+
+**Experimental: Microsoft Teams.** Under Settings > Experimental, Roger can read the Teams window while it records. It uses the names Teams shows instead of `Other 1, 2…` and adds an image to the transcript when somebody shares a screen or shows new content. No bot joins the meeting. Both are off by default and may not work with your version of Teams. Roger writes `teams-debug.log` next to the transcript, with names and texts replaced, so you can attach it to an issue.
 
 If you finalise a meeting again, Roger keeps your edited segments and the old transcript as `.previous.md` files and lists any leftover audio in the transcript.
 
@@ -173,7 +176,7 @@ type: source
 title: "Meeting 2026-10-08 14:03"
 description: "Meeting transcript, 31 minutes, 2 speakers, recorded and transcribed on this Mac by Roger."
 tags: [meeting, transcript]
-generated: { by: roger/0.28.0, model: "FluidInference/cohere-transcribe-2.0-nano-coreml", at: 2026-10-08T14:35:12+02:00 }
+generated: { by: roger/0.28.1, model: "FluidInference/cohere-transcribe-2.0-nano-coreml", at: 2026-10-08T14:35:12+02:00 }
 recorded_at: 2026-10-08
 source_date: 2026-10-08
 temporal_confidence: explicit
